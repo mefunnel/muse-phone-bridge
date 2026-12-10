@@ -1,9 +1,5 @@
 package com.muse.phonebridge
 
-import ai.picovoice.porcupine.Porcupine
-import ai.picovoice.porcupine.PorcupineException
-import ai.picovoice.porcupine.PorcupineManager
-import ai.picovoice.porcupine.PorcupineManagerCallback
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -21,28 +17,31 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.SpeechService
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
 /**
- * v0.6.3: voice assistant, automatic like Siri / Gemini. No floating
+ * v0.6.4: voice assistant, automatic like Siri / Gemini. No floating
  * icon, no chat sheet — the phone just listens for the wake word.
  *
  * Say "Jarvis" anywhere, any time: the assistant hears it, listens
  * to the command that follows, sends it to Muse, and speaks the
  * reply back. Then it goes back to listening for "Jarvis".
  *
- * How it works: Picovoice Porcupine (on-device wake word engine,
- * free tier) watches the mic for "Jarvis" — audio never leaves the
- * phone for this part. On wake, Android speech recognition hears
- * the command (Thai), the bridge server forwards it to Muse's cloud
- * side, and the reply comes back and is spoken aloud. The full
+ * Wake word engine is Vosk (open source, Apache 2.0, on-device) —
+ * no account, no key, no signup. The small English model
+ * (vosk-model-small-en-us-0.15) is downloaded at build time into the
+ * APK and copied to the phone's storage on first run. Audio never
+ * leaves the phone for wake-word detection. The command itself is
+ * heard with Android speech recognition (Thai), forwarded to Muse's
+ * cloud side, and the reply comes back and is spoken aloud. The full
  * exchange also lands in the main chat, so nothing is lost.
  *
- * Needs a free Picovoice AccessKey (console.picovoice.ai — sign up,
- * copy the key, paste it in the app's field under button 10). Without
- * a key the service cannot start the wake word engine.
  * The mic stays on while the assistant runs — Android shows the mic
  * indicator, same as Siri / Gemini. Stop it from the app (button 10
  * toggles) or from the notification's "หยุด" action. Typing stays in
@@ -66,7 +65,11 @@ class FloatingChatService : Service() {
         const val ACTION_STOP = "com.muse.phonebridge.STOP_VOICE"
     }
 
-    private var porcupineManager: PorcupineManager? = null
+    private var model: Model? = null
+    private var modelInitRunning = false
+    private var speechService: SpeechService? = null
+    private var voskRecognizer: Recognizer? = null
+    private var commandActive = false
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
     private var tts: TextToSpeech? = null
@@ -121,6 +124,8 @@ class FloatingChatService : Service() {
     override fun onDestroy() {
         handler.removeCallbacks(poller)
         stopWakeWord()
+        try { model?.close() } catch (_: Exception) {}
+        model = null
         try { recognizer?.destroy() } catch (_: Exception) {}
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         running = false
@@ -128,19 +133,75 @@ class FloatingChatService : Service() {
         super.onDestroy()
     }
 
-    // ---- wake word (Porcupine, on-device) ----
-    private fun accessKey(): String? =
-        getSharedPreferences("bridge", Context.MODE_PRIVATE)
-            .getString("picovoice_key", null)?.trim()?.takeIf { it.isNotEmpty() }
-
-    private fun startWakeWord() {
-        val key = accessKey()
-        if (key == null) {
-            statusLine = "ใส่ Picovoice AccessKey ในแอปก่อน (ช่องใต้ปุ่ม 10)"
-            updateNotification()
-            Toast.makeText(this, statusLine, Toast.LENGTH_LONG).show()
+    // ---- wake word (Vosk, on-device, no account/key) ----
+    private fun ensureModelReady(onReady: () -> Unit) {
+        if (model != null) {
+            onReady()
             return
         }
+        if (modelInitRunning) return
+        modelInitRunning = true
+        Thread {
+            try {
+                val dest = File(filesDir, "model")
+                if (!File(dest, "conf/model.conf").exists()) {
+                    copyAssets("model-en-us-small", dest)
+                }
+                model = Model(dest.absolutePath)
+                modelInitRunning = false
+                handler.post { if (running) onReady() }
+            } catch (e: Exception) {
+                modelInitRunning = false
+                handler.post {
+                    statusLine = "เตรียมโมเดลเสียงไม่ได้: ${e.message?.take(60)}"
+                    updateNotification()
+                }
+            }
+        }.start()
+    }
+
+    private fun copyAssets(assetPath: String, dest: File) {
+        val list = assets.list(assetPath) ?: return
+        if (list.isEmpty()) {
+            dest.parentFile?.mkdirs()
+            assets.open(assetPath).use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            }
+        } else {
+            dest.mkdirs()
+            for (name in list) copyAssets("$assetPath/$name", File(dest, name))
+        }
+    }
+
+    private val voskListener = object : org.vosk.android.RecognitionListener {
+        override fun onPartialResult(hypothesis: String) {
+            checkWake(hypothesis, "partial")
+        }
+        override fun onResult(hypothesis: String) {
+            checkWake(hypothesis, "text")
+        }
+        override fun onFinalResult(hypothesis: String) {
+            checkWake(hypothesis, "text")
+        }
+        override fun onError(e: Exception) {
+            // Mic/model hiccup: try listening again shortly.
+            handler.postDelayed({ if (running && !commandActive) startWakeWord() }, 1000)
+        }
+        override fun onTimeout() {
+            // No speech for a while: restart listening.
+            if (!commandActive) restartWakeWord()
+        }
+        private fun checkWake(hypothesis: String, key: String) {
+            try {
+                val text = JSONObject(hypothesis).optString(key, "")
+                if (text.contains("jarvis", ignoreCase = true)) onWakeWord()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun startWakeWord() {
+        if (commandActive) return
         if (androidx.core.content.ContextCompat.checkSelfPermission(
                 this, android.Manifest.permission.RECORD_AUDIO
             ) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -150,43 +211,44 @@ class FloatingChatService : Service() {
             Toast.makeText(this, statusLine, Toast.LENGTH_LONG).show()
             return
         }
-        try {
-            porcupineManager = PorcupineManager.Builder()
-                .setAccessKey(key)
-                .setKeywords(arrayOf(Porcupine.BuiltInKeyword.JARVIS))
-                .setSensitivity(0.6f)
-                .build(applicationContext, PorcupineManagerCallback { onWakeWord() })
-            porcupineManager?.start()
-            statusLine = "กำลังรอคำว่า Jarvis…"
+        if (model == null && !modelInitRunning) {
+            statusLine = "กำลังเตรียมโมเดลเสียงครั้งแรก…"
             updateNotification()
-        } catch (e: PorcupineException) {
-            statusLine = "เริ่มฟังคำปลุกไม่ได้: ${e.message?.take(60)}"
-            updateNotification()
-            Toast.makeText(this, statusLine, Toast.LENGTH_LONG).show()
+        }
+        ensureModelReady {
+            if (!running || commandActive) return@ensureModelReady
+            try {
+                voskRecognizer = Recognizer(model, 16000.0f, "[\"jarvis\"]")
+                speechService = SpeechService(voskRecognizer, 16000.0f)
+                speechService?.startListening(voskListener)
+                statusLine = "กำลังรอคำว่า Jarvis…"
+                updateNotification()
+            } catch (e: Exception) {
+                statusLine = "เริ่มฟังคำปลุกไม่ได้: ${e.message?.take(60)}"
+                updateNotification()
+            }
         }
     }
 
     private fun stopWakeWord() {
-        try { porcupineManager?.stop() } catch (_: Exception) {}
-        try { porcupineManager?.delete() } catch (_: Exception) {}
-        porcupineManager = null
+        try { speechService?.stop() } catch (_: Exception) {}
+        try { speechService?.shutdown() } catch (_: Exception) {}
+        speechService = null
+        voskRecognizer = null
     }
 
     private fun restartWakeWord() {
+        commandActive = false
         if (!running) return
-        try { porcupineManager?.start() } catch (_: Exception) {
-            // Manager was deleted or failed; rebuild it.
-            stopWakeWord()
-            startWakeWord()
-            return
-        }
-        statusLine = "กำลังรอคำว่า Jarvis…"
-        updateNotification()
+        stopWakeWord()
+        startWakeWord()
     }
 
     private fun onWakeWord() {
-        // Porcupine holds the mic; stop it before speech recognition.
-        try { porcupineManager?.stop() } catch (_: Exception) {}
+        if (commandActive) return
+        commandActive = true
+        // Vosk holds the mic; stop it before speech recognition.
+        stopWakeWord()
         statusLine = "ได้ยินแล้ว — พูดคำสั่งได้เลย"
         updateNotification()
         speak("ว่าไง")
