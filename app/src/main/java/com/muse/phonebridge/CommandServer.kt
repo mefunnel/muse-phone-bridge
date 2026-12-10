@@ -48,6 +48,7 @@ class CommandServer(private val token: String, private val context: android.cont
                         put("avail_mem_mb", mi?.availMem?.div(1024 * 1024) ?: -1)
                         put("total_mem_mb", mi?.totalMem?.div(1024 * 1024) ?: -1)
                         put("low_memory", mi?.lowMemory ?: false)
+                        put("auto_skip_ads", BridgeAccessibilityService.autoSkipAds)
                     })
                 }
                 session.method == Method.GET && session.uri == "/files" -> {
@@ -399,6 +400,7 @@ class CommandServer(private val token: String, private val context: android.cont
             "clipboard_get" -> true
             "clipboard_set" -> svc.clipboardSet(req.optString("text"))
             "boost" -> svc.boost()
+            "auto_skip" -> { BridgeAccessibilityService.autoSkipAds = req.optBoolean("enabled", true); true }
             "volume_up" -> svc.volumeUp()
             "volume_down" -> svc.volumeDown()
             "volume_set" -> svc.volumeSet(req.optInt("level", 10))

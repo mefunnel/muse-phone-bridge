@@ -37,6 +37,13 @@ class BridgeAccessibilityService : AccessibilityService() {
 
         @Volatile
         var lastEventPackage: String? = null
+
+        /** Auto-skip video ads in YouTube / YT Music (default on). */
+        @Volatile
+        var autoSkipAds = true
+
+        @Volatile
+        var lastSkipMs = 0L
     }
 
     // ---- floating mouse cursor (v0.1.3) ----
@@ -149,6 +156,30 @@ class BridgeAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.packageName != null) lastEventPackage = event.packageName.toString()
+        // Auto-skip ads: when a "ข้ามโฆษณา" (skip ad) button appears in
+        // YouTube or YT Music, click it right away so the video resumes.
+        // At most one attempt per second, and only in those two apps.
+        if (autoSkipAds && event?.packageName != null &&
+            (event.packageName == "com.google.android.youtube" ||
+             event.packageName == "com.google.android.apps.youtube.music")
+        ) {
+            val now = System.currentTimeMillis()
+            if (now - lastSkipMs < 1000) return
+            val root = rootInActiveWindow ?: return
+            for (label in listOf("ข้ามโฆษณา", "ข้าม")) {
+                val nodes = root.findAccessibilityNodeInfosByText(label)
+                for (node in nodes) {
+                    var target: AccessibilityNodeInfo? = node
+                    while (target != null && !target.isClickable) target = target.parent
+                    if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        lastSkipMs = now
+                        node.recycle()
+                        return
+                    }
+                    node.recycle()
+                }
+            }
+        }
     }
 
     override fun onInterrupt() {}
