@@ -44,6 +44,10 @@ class CommandServer(private val token: String, private val context: android.cont
                         put("battery_pct", svc?.batteryPct() ?: -1)
                         put("brightness", svc?.brightness() ?: -1)
                         put("device_model", android.os.Build.MODEL)
+                        val mi = svc?.memoryInfo()
+                        put("avail_mem_mb", mi?.availMem?.div(1024 * 1024) ?: -1)
+                        put("total_mem_mb", mi?.totalMem?.div(1024 * 1024) ?: -1)
+                        put("low_memory", mi?.lowMemory ?: false)
                     })
                 }
                 session.method == Method.GET && session.uri == "/files" -> {
@@ -155,18 +159,27 @@ class CommandServer(private val token: String, private val context: android.cont
                     // so Muse sees motion without a new HTTP round trip
                     // per frame. ?seconds=30 (default, max 120),
                     // ?scale=0.5 (default), ?fps=8 (default, max 15).
+                    // ?auto=1: adaptive quality, like dynamic resolution in
+                    // cloud gaming — scale steps down when frames are slow
+                    // to deliver, steps back up when they are fast.
                     val seconds = (session.parameters["seconds"]?.firstOrNull()?.toIntOrNull() ?: 30).coerceIn(1, 120)
-                    val scale = session.parameters["scale"]?.firstOrNull()?.toFloatOrNull() ?: 0.5f
+                    val auto = session.parameters["auto"]?.firstOrNull() == "1"
+                    val scaleSteps = floatArrayOf(0.6f, 0.5f, 0.4f, 0.3f)
+                    var scaleIdx = 1
+                    val fixedScale = session.parameters["scale"]?.firstOrNull()?.toFloatOrNull() ?: 0.5f
                     val fps = (session.parameters["fps"]?.firstOrNull()?.toIntOrNull() ?: 8).coerceIn(1, 15)
                     val intervalMs = 1000L / fps
                     val pipedIn = java.io.PipedInputStream(512 * 1024)
                     val pipedOut = java.io.PipedOutputStream(pipedIn)
                     Thread {
                         val deadline = System.currentTimeMillis() + seconds * 1000L
+                        var fastFrames = 0
                         try {
                             while (System.currentTimeMillis() < deadline) {
                                 val bmp = ScreenCaptureService.lastBitmap
                                 if (bmp != null) {
+                                    val frameStart = System.currentTimeMillis()
+                                    val scale = if (auto) scaleSteps[scaleIdx] else fixedScale
                                     val shot = if (scale in 0.1f..0.99f) {
                                         android.graphics.Bitmap.createScaledBitmap(
                                             bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true
@@ -176,11 +189,26 @@ class CommandServer(private val token: String, private val context: android.cont
                                     shot.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, out)
                                     if (shot != bmp) shot.recycle()
                                     val bytes = out.toByteArray()
-                                    val header = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${bytes.size}\r\n\r\n"
+                                    val header = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${bytes.size}\r\nX-Scale: $scale\r\n\r\n"
                                     pipedOut.write(header.toByteArray(Charsets.UTF_8))
                                     pipedOut.write(bytes)
                                     pipedOut.write("\r\n".toByteArray(Charsets.UTF_8))
                                     pipedOut.flush()
+                                    if (auto) {
+                                        val elapsed = System.currentTimeMillis() - frameStart
+                                        if (elapsed > 250 && scaleIdx < scaleSteps.size - 1) {
+                                            scaleIdx++
+                                            fastFrames = 0
+                                        } else if (elapsed < 90) {
+                                            fastFrames++
+                                            if (fastFrames >= 8 && scaleIdx > 0) {
+                                                scaleIdx--
+                                                fastFrames = 0
+                                            }
+                                        } else {
+                                            fastFrames = 0
+                                        }
+                                    }
                                 }
                                 Thread.sleep(intervalMs)
                             }
@@ -370,6 +398,7 @@ class CommandServer(private val token: String, private val context: android.cont
             "power_dialog" -> svc.powerDialog()
             "clipboard_get" -> true
             "clipboard_set" -> svc.clipboardSet(req.optString("text"))
+            "boost" -> svc.boost()
             "volume_up" -> svc.volumeUp()
             "volume_down" -> svc.volumeDown()
             "volume_set" -> svc.volumeSet(req.optInt("level", 10))
@@ -391,6 +420,7 @@ class CommandServer(private val token: String, private val context: android.cont
             put("action", action)
             if (action == "ui") put("ui", svc.dumpUi())
             if (action == "clipboard_get") put("text", svc.clipboardGet() ?: JSONObject.NULL)
+            if (action == "boost") svc.lastBoost?.let { put("boost", it) }
             if (action.startsWith("volume")) {
                 put("volume", svc.musicVolume())
                 put("volume_max", svc.musicVolumeMax())

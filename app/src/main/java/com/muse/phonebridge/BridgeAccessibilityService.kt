@@ -286,6 +286,45 @@ class BridgeAccessibilityService : AccessibilityService() {
         -1
     }
 
+    fun memoryInfo(): android.app.ActivityManager.MemoryInfo {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        return android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+    }
+
+    var lastBoost: org.json.JSONObject? = null
+
+    /** Boost: kill cached background apps to free RAM for the app in use.
+     *  Only IMPORTANCE_CACHED processes are killed (Android kills these
+     *  itself under memory pressure); the foreground app, this bridge,
+     *  system packages, and services (e.g. music playback) are never
+     *  touched. Needs KILL_BACKGROUND_PROCESSES (normal permission). */
+    fun boost(): Boolean {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val before = memoryInfo()
+        val done = mutableSetOf<String>()
+        var killed = 0
+        for (p in am.runningAppProcesses ?: emptyList()) {
+            if (p.importance < android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED) continue
+            for (pkg in p.pkgList) {
+                if (pkg == packageName || pkg == lastEventPackage) continue
+                if (pkg == "android" || pkg.startsWith("com.android.")) continue
+                if (!done.add(pkg)) continue
+                am.killBackgroundProcesses(pkg)
+                killed++
+            }
+        }
+        Thread.sleep(500)
+        val after = memoryInfo()
+        lastBoost = org.json.JSONObject().apply {
+            put("killed", killed)
+            put("mem_before_mb", before.availMem / 1024 / 1024)
+            put("mem_after_mb", after.availMem / 1024 / 1024)
+            put("mem_total_mb", after.totalMem / 1024 / 1024)
+            put("low_memory", after.lowMemory)
+        }
+        return true
+    }
+
     // Media volume. FLAG_SHOW_UI shows the system volume panel on the phone.
     private fun audioManager(): android.media.AudioManager =
         getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
