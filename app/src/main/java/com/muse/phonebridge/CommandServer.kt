@@ -30,6 +30,9 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
                         put("ok", true)
                         put("service", svc != null)
                         put("package", BridgeAccessibilityService.lastEventPackage ?: JSONObject.NULL)
+                        put("mouse_shown", svc?.mouseShown ?: false)
+                        put("mouse_x", svc?.cursorX ?: 0)
+                        put("mouse_y", svc?.cursorY ?: 0)
                     })
                 }
                 session.method == Method.GET && session.uri == "/ui" -> {
@@ -69,6 +72,10 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
             )
             "back" -> svc.back()
             "home" -> svc.home()
+            "mouse_show" -> svc.showMouse()
+            "mouse_move" -> svc.moveMouse(req.optInt("x", 360), req.optInt("y", 800))
+            "mouse_click" -> svc.clickMouse()
+            "mouse_hide" -> svc.hideMouse()
             "ui" -> true
             else -> return JSONObject().put("ok", false).put("error", "unknown action: $action")
         }

@@ -2,10 +2,18 @@ package com.muse.phonebridge
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -31,8 +39,74 @@ class BridgeAccessibilityService : AccessibilityService() {
         var lastEventPackage: String? = null
     }
 
+    // ---- floating mouse cursor (v0.1.3) ----
+    private var cursorView: View? = null
+    private var cursorParams: WindowManager.LayoutParams? = null
+    @Volatile var cursorX: Int = 360
+        private set
+    @Volatile var cursorY: Int = 800
+        private set
+    val mouseShown: Boolean get() = cursorView != null
+
     override fun onServiceConnected() {
         instance = this
+    }
+
+    /** Draw a small teal arrow/circle that follows Muse's mouse. */
+    private class CursorView(ctx: Context) : View(ctx) {
+        private val ring = Paint().apply {
+            color = Color.parseColor("#0E7490"); style = Paint.Style.STROKE; strokeWidth = 6f; isAntiAlias = true
+        }
+        private val dot = Paint().apply {
+            color = Color.parseColor("#0E7490"); style = Paint.Style.FILL; isAntiAlias = true
+        }
+        override fun onDraw(canvas: Canvas) {
+            val cx = width / 2f; val cy = height / 2f
+            canvas.drawCircle(cx, cy, 18f, ring)
+            canvas.drawCircle(cx, cy, 6f, dot)
+        }
+    }
+
+    fun showMouse(): Boolean {
+        if (cursorView != null) return true
+        if (!Settings.canDrawOverlays(this)) return false
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val size = 48
+        val params = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply { x = cursorX - size / 2; y = cursorY - size / 2 }
+        val view = CursorView(this)
+        return try {
+            wm.addView(view, params)
+            cursorView = view; cursorParams = params
+            true
+        } catch (_: Exception) { false }
+    }
+
+    fun moveMouse(x: Int, y: Int): Boolean {
+        cursorX = x; cursorY = y
+        val view = cursorView ?: return false
+        val params = cursorParams ?: return false
+        params.x = x - view.width / 2
+        params.y = y - view.height / 2
+        return try {
+            (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(view, params)
+            true
+        } catch (_: Exception) { false }
+    }
+
+    fun clickMouse(): Boolean = tapXY(cursorX.toFloat(), cursorY.toFloat())
+
+    fun hideMouse(): Boolean {
+        val view = cursorView ?: return true
+        return try {
+            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view)
+            cursorView = null; cursorParams = null
+            true
+        } catch (_: Exception) { false }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -139,8 +213,9 @@ class BridgeAccessibilityService : AccessibilityService() {
             val rect = Rect()
             node.getBoundsInScreen(rect)
             out.append("  ".repeat(depth)).append(label.ifEmpty { "<empty>" })
+            out.append(" @${rect.centerX()},${rect.centerY()}")
             if (node.isClickable) out.append(" [tap]")
-            if (node.isEditable) out.append(" [edit ${rect.centerX()},${rect.centerY()} ${rect.width()}x${rect.height()}]")
+            if (node.isEditable) out.append(" [edit]")
             out.append("\n")
         }
         for (i in 0 until node.childCount) {
