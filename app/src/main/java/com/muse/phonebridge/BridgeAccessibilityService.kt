@@ -44,6 +44,13 @@ class BridgeAccessibilityService : AccessibilityService() {
 
         @Volatile
         var lastSkipMs = 0L
+
+        /** Diagnostic detail of the last tap_text / type_text attempt,
+         *  so Muse can see exactly which step failed instead of
+         *  guessing (tap_text kept returning false on Vibes even though
+         *  the button was visible in the dump). */
+        @Volatile
+        var lastActionDetail: String = ""
     }
 
     // ---- floating mouse cursor (v0.1.3) ----
@@ -204,13 +211,15 @@ class BridgeAccessibilityService : AccessibilityService() {
     }
 
     fun tapText(text: String): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = rootInActiveWindow ?: run { lastActionDetail = "tap_text: no root"; return false }
         val nodes = root.findAccessibilityNodeInfosByText(text)
+        lastActionDetail = "tap_text: nodes=${nodes.size}"
         for (node in nodes) {
             var target: AccessibilityNodeInfo? = node
             while (target != null && !target.isClickable) target = target.parent
             if (target != null) {
                 val ok = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                lastActionDetail += " perform=$ok"
                 if (ok) {
                     node.recycle()
                     return true
@@ -226,18 +235,21 @@ class BridgeAccessibilityService : AccessibilityService() {
                 anc.getBoundsInScreen(rect)
                 if (rect.width() > 0 && rect.height() > 0 && rect.centerY() > 0) {
                     val x = rect.centerX().toFloat(); val y = rect.centerY().toFloat()
+                    val g = tapXY(x, y)
+                    lastActionDetail += " fallback=(${x.toInt()},${y.toInt()}) gesture=$g"
                     node.recycle()
-                    return tapXY(x, y)
+                    return g
                 }
                 anc = anc.parent
             }
             node.recycle()
         }
+        lastActionDetail += " -> false"
         return false
     }
 
     fun typeText(text: String): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = rootInActiveWindow ?: run { lastActionDetail = "type_text: no root"; return false }
         // 1) focused input first, 2) first editable node in the tree.
         // GenV's prompt field does not always report FOCUS_INPUT, so
         // fall back to scanning for an editable node.
@@ -245,13 +257,27 @@ class BridgeAccessibilityService : AccessibilityService() {
         if (focused != null && focused.isEditable) {
             val args = Bundle()
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-            if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
+            if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                lastActionDetail = "type_text: set_text focused ok"
+                return true
+            }
+            lastActionDetail = "type_text: set_text focused failed"
         }
-        val editable = findEditable(root) ?: return false
+        val editable = findEditable(root) ?: run { lastActionDetail = "type_text: no editable node"; return false }
         editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = Bundle()
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        return editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            lastActionDetail = "type_text: set_text scanned ok"
+            return true
+        }
+        // Fallback: paste via clipboard. Some apps (e.g. Vibes' animation
+        // description field) reject ACTION_SET_TEXT but accept paste.
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Muse", text))
+        val pasted = editable.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        lastActionDetail = "type_text: set_text failed, paste=$pasted"
+        return pasted
     }
 
     private fun findEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {

@@ -427,6 +427,9 @@ class CommandServer(private val token: String, private val context: android.cont
                 put("volume", svc.musicVolume())
                 put("volume_max", svc.musicVolumeMax())
             }
+            if (action == "tap_text" || action == "type_text") {
+                put("detail", BridgeAccessibilityService.lastActionDetail)
+            }
             put("package", BridgeAccessibilityService.lastEventPackage ?: JSONObject.NULL)
         }
     }
