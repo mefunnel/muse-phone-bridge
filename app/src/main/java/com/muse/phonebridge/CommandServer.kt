@@ -403,7 +403,7 @@ class CommandServer(private val token: String, private val context: android.cont
             "auto_skip" -> { BridgeAccessibilityService.autoSkipAds = req.optBoolean("enabled", true); true }
             "volume_up" -> svc.volumeUp()
             "volume_down" -> svc.volumeDown()
-            "volume_set" -> svc.volumeSet(req.optInt("level", 10))
+            "volume_set" -> svc.volumeSet(req.optInt("level", 10), req.optLong("fade_ms", 150))
             "fling" -> svc.fling(
                 req.optDouble("x").toFloat(), req.optDouble("y").toFloat(),
                 req.optDouble("x2").toFloat(), req.optDouble("y2").toFloat()
@@ -421,7 +421,7 @@ class CommandServer(private val token: String, private val context: android.cont
             put("ok", ok)
             put("action", action)
             if (action == "ui") put("ui", svc.dumpUi())
-            if (action == "clipboard_get") put("text", svc.clipboardGet() ?: JSONObject.NULL)
+            if (action == "clipboard_get") put("text", svc.clipboardGet(req.optBoolean("bring_front", false)) ?: JSONObject.NULL)
             if (action == "boost") svc.lastBoost?.let { put("boost", it) }
             if (action.startsWith("volume")) {
                 put("volume", svc.musicVolume())

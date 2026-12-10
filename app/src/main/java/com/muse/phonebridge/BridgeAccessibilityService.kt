@@ -167,8 +167,12 @@ class BridgeAccessibilityService : AccessibilityService() {
             if (now - lastSkipMs < 1000) return
             val root = rootInActiveWindow ?: return
             for (label in listOf("ข้ามโฆษณา", "ข้าม")) {
+                // findAccessibilityNodeInfosByText matches substrings, so
+                // filter to exact text: a bare "ข้าม" on some other button
+                // inside YouTube must not get clicked by mistake.
                 val nodes = root.findAccessibilityNodeInfosByText(label)
                 for (node in nodes) {
+                    if (node.text?.toString() != label && node.contentDescription?.toString() != label) { node.recycle(); continue }
                     var target: AccessibilityNodeInfo? = node
                     while (target != null && !target.isClickable) target = target.parent
                     if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
@@ -285,12 +289,29 @@ class BridgeAccessibilityService : AccessibilityService() {
     fun lockScreen(): Boolean = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
     fun powerDialog(): Boolean = performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
 
-    // Clipboard (no permission needed).
-    fun clipboardGet(): String? {
+    // Clipboard (no permission needed). Reading only works while this app
+    // is in the foreground: Android 10+ blocks background clipboard reads
+    // (returns null), even for a foreground service. So clipboardGet first
+    // tries a direct read; if that returns null and bringFront is true, it
+    // briefly brings this app's MainActivity to the front, reads, then
+    // goes back. That interrupts whatever app is on screen (e.g. pauses
+    // YouTube), so callers must only pass bringFront=true when the user
+    // is not in the middle of playback.
+    fun clipboardGet(bringFront: Boolean = false): String? {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        val clip = cm.primaryClip ?: return null
-        if (clip.itemCount == 0) return null
-        return clip.getItemAt(0).text?.toString()
+        val direct = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        if (direct != null || !bringFront) return direct
+        return try {
+            val intent = android.content.Intent(this, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            startActivity(intent)
+            Thread.sleep(700)
+            val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            clip
+        } catch (e: Exception) {
+            null
+        }
     }
 
     fun clipboardSet(text: String): Boolean {
@@ -352,7 +373,7 @@ class BridgeAccessibilityService : AccessibilityService() {
             am.killBackgroundProcesses(pkg)
             cleaned++
         }
-        Thread.sleep(800)
+        Thread.sleep(2000)
         val after = memoryInfo()
         lastBoost = org.json.JSONObject().apply {
             put("cleaned", cleaned)
@@ -378,9 +399,22 @@ class BridgeAccessibilityService : AccessibilityService() {
         return true
     }
 
-    fun volumeSet(level: Int): Boolean {
+    fun volumeSet(level: Int, fadeMsPerLevel: Long = 150): Boolean {
         val am = audioManager()
-        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, level.coerceIn(0, am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)), android.media.AudioManager.FLAG_SHOW_UI)
+        val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        val target = level.coerceIn(0, max)
+        val from = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        // Ramp one level at a time instead of jumping straight to the target,
+        // so a big change (e.g. 6 -> 11) rises smoothly instead of suddenly
+        // getting loud. fadeMsPerLevel=0 means jump instantly.
+        val stepMs = if (fadeMsPerLevel > 0) fadeMsPerLevel else 0L
+        var cur = from
+        while (cur != target) {
+            cur += if (target > cur) 1 else -1
+            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, cur, 0)
+            if (stepMs > 0) Thread.sleep(stepMs)
+        }
+        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, android.media.AudioManager.FLAG_SHOW_UI)
         return true
     }
 
