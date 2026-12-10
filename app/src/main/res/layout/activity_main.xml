@@ -1,14 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
     android:orientation="vertical"
     android:padding="16dp">
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="MusePhoneBridge v0.5.9"
+        android:text="MusePhoneBridge v0.6.0"
         android:textSize="22sp"
         android:textStyle="bold" />
 
@@ -69,6 +73,34 @@
         android:text="6. Allow SMS access (let Muse read OTP codes)" />
 
     <Button
+        android:id="@+id/notificationButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="7. Allow notification access (let Muse see alerts)" />
+
+    <Button
+        android:id="@+id/brightnessButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="8. Allow brightness control (let Muse set brightness)" />
+
+    <Button
+        android:id="@+id/cameraButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="9. Allow camera (flashlight)" />
+
+    <Button
+        android:id="@+id/floatingChatButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="10. Show floating chat (talk to Muse anywhere)" />
+
+    <Button
         android:id="@+id/stopButton"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -81,3 +113,4 @@
         android:layout_marginTop="16dp"
         android:text="Keep this app open and the Accessibility service on while Muse operates the phone. Turn the service off any time to stop it." />
 </LinearLayout>
+</ScrollView>
