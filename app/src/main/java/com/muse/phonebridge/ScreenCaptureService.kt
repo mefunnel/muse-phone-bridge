@@ -90,11 +90,17 @@ class ScreenCaptureService : Service() {
             val height = metrics.heightPixels
             val dpi = metrics.densityDpi
 
-            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projection = manager.getMediaProjection(code, data)
-
             bgThread = HandlerThread("capture").apply { start() }
             val handler = Handler(bgThread!!.looper)
+
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projection = manager.getMediaProjection(code, data)
+            // Android 14 requires a callback registered before capture starts.
+            projection?.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    lastError = "projection stopped by system"
+                }
+            }, handler)
             imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             imageReader?.setOnImageAvailableListener({ reader ->
                 try {
