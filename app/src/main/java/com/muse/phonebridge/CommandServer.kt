@@ -104,27 +104,6 @@ class CommandServer(private val token: String, private val context: android.cont
                         }
                     }
                 }
-
-    /** Open a shared media file through MediaStore when direct file access is denied. */
-    private fun openViaMediaStore(path: String): java.io.InputStream? {
-        return try {
-            val uri = android.provider.MediaStore.Files.getContentUri("external")
-            val cursor = context.contentResolver.query(
-                uri,
-                arrayOf(android.provider.MediaStore.MediaColumns._ID),
-                "${android.provider.MediaStore.MediaColumns.DATA}=?",
-                arrayOf(path), null
-            ) ?: return null
-            cursor.use {
-                if (!it.moveToFirst()) return null
-                val id = it.getLong(0)
-                val fileUri = android.content.ContentUris.withAppendedId(uri, id)
-                context.contentResolver.openInputStream(fileUri)
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
                 session.method == Method.GET && session.uri == "/screen" -> {
                     // One round trip for a full cycle: ui dump + small JPEG
                     // screenshot (base64) + mouse state, so Muse does not
@@ -214,6 +193,27 @@ class CommandServer(private val token: String, private val context: android.cont
         } catch (e: Exception) {
             Log.e("Bridge", "serve failed", e)
             json(500, JSONObject().put("ok", false).put("error", e.message ?: "error"))
+        }
+    }
+
+    /** Open a shared media file through MediaStore when direct file access is denied. */
+    private fun openViaMediaStore(path: String): java.io.InputStream? {
+        return try {
+            val uri = android.provider.MediaStore.Files.getContentUri("external")
+            val cursor = context.contentResolver.query(
+                uri,
+                arrayOf(android.provider.MediaStore.MediaColumns._ID),
+                "${android.provider.MediaStore.MediaColumns.DATA}=?",
+                arrayOf(path), null
+            ) ?: return null
+            cursor.use {
+                if (!it.moveToFirst()) return null
+                val id = it.getLong(0)
+                val fileUri = android.content.ContentUris.withAppendedId(uri, id)
+                context.contentResolver.openInputStream(fileUri)
+            }
+        } catch (e: Exception) {
+            null
         }
     }
 
