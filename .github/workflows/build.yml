@@ -22,18 +22,6 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
           ls "$ANDROID_HOME/platforms" || true
           ls "$ANDROID_HOME/build-tools" || true
-      - name: Download Vosk wake-word model
-        # v0.6.4: the "Jarvis" wake word runs on Vosk (open source,
-        # on-device, no account/key). The small English model (~39 MB)
-        # is fetched here at build time into the APK assets, so the
-        # phone never has to download it over slow mobile data.
-        run: |
-          mkdir -p app/src/main/assets
-          curl -L -o /tmp/vosk-model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
-          unzip -q -o /tmp/vosk-model.zip -d /tmp/vosk-model
-          rm -rf app/src/main/assets/model-en-us-small
-          mv /tmp/vosk-model/vosk-model-small-en-us-0.15 app/src/main/assets/model-en-us-small
-          du -sh app/src/main/assets/model-en-us-small
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon -Dorg.gradle.jvmargs=-Xmx2g
       - uses: actions/upload-artifact@v4
