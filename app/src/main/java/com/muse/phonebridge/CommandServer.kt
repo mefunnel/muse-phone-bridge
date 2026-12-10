@@ -39,6 +39,36 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
                         put("capture_error", ScreenCaptureService.lastError ?: JSONObject.NULL)
                     })
                 }
+                session.method == Method.GET && session.uri == "/screen" -> {
+                    // One round trip for a full cycle: ui dump + small JPEG
+                    // screenshot (base64) + mouse state, so Muse does not
+                    // need separate /ui and /screenshot calls.
+                    val svc = BridgeAccessibilityService.instance
+                    val bmp = ScreenCaptureService.lastBitmap
+                    var img: String? = null
+                    if (bmp != null) {
+                        val scale = session.parameters["scale"]?.firstOrNull()?.toFloatOrNull() ?: 0.5f
+                        val shot = if (scale in 0.1f..0.99f) {
+                            android.graphics.Bitmap.createScaledBitmap(
+                                bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true
+                            )
+                        } else bmp
+                        val out = java.io.ByteArrayOutputStream()
+                        shot.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+                        img = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+                        if (shot != bmp) shot.recycle()
+                    }
+                    json(200, JSONObject().apply {
+                        put("ok", true)
+                        put("package", BridgeAccessibilityService.lastEventPackage ?: JSONObject.NULL)
+                        put("ui", svc?.dumpUi() ?: "")
+                        put("mouse_shown", svc?.mouseShown ?: false)
+                        put("mouse_x", svc?.cursorX ?: 0)
+                        put("mouse_y", svc?.cursorY ?: 0)
+                        put("image_b64", img ?: JSONObject.NULL)
+                        put("capture_error", ScreenCaptureService.lastError ?: JSONObject.NULL)
+                    })
+                }
                 session.method == Method.GET && session.uri == "/screenshot" -> {
                     val bmp = ScreenCaptureService.lastBitmap
                         ?: return json(503, JSONObject().put("ok", false).put("error", "no frame yet: allow screen capture in the app first"))
