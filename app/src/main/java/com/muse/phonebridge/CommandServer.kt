@@ -39,6 +39,59 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
                         put("capture_error", ScreenCaptureService.lastError ?: JSONObject.NULL)
                     })
                 }
+                session.method == Method.GET && session.uri == "/files" -> {
+                    // List files in a shared folder: ?dir=Download (default),
+                    // DCIM, Pictures, Movies, Documents. Token required.
+                    val dirName = session.parameters["dir"]?.firstOrNull() ?: "Download"
+                    val root = android.os.Environment.getExternalStorageDirectory()
+                    val dir = java.io.File(root, dirName)
+                    val allowed = setOf("Download", "DCIM", "Pictures", "Movies", "Documents", "Music")
+                    if (dirName !in allowed || !dir.isDirectory) {
+                        return json(400, JSONObject().put("ok", false).put("error", "unknown dir: $dirName"))
+                    }
+                    val arr = org.json.JSONArray()
+                    dir.listFiles()?.sortedByDescending { it.lastModified() }?.forEach { f ->
+                        arr.put(JSONObject().apply {
+                            put("name", f.name)
+                            put("size", f.length())
+                            put("modified", f.lastModified())
+                            put("dir", f.isDirectory)
+                        })
+                    }
+                    json(200, JSONObject().put("ok", true).put("dir", dirName).put("files", arr))
+                }
+                session.method == Method.GET && session.uri == "/file" -> {
+                    // Download one file: ?path=Download/video.mp4
+                    // Only inside the allowed shared folders, no "..".
+                    val rel = session.parameters["path"]?.firstOrNull()
+                        ?: return json(400, JSONObject().put("ok", false).put("error", "missing path"))
+                    val root = android.os.Environment.getExternalStorageDirectory()
+                    val file = java.io.File(root, rel)
+                    val canonical = try { file.canonicalFile } catch (e: Exception) { null }
+                    val allowed = setOf("Download", "DCIM", "Pictures", "Movies", "Documents", "Music")
+                    val top = rel.split("/").firstOrNull()
+                    if (canonical == null || top !in allowed || !canonical.path.startsWith(root.canonicalPath)
+                        || !canonical.isFile
+                    ) {
+                        return json(403, JSONObject().put("ok", false).put("error", "not allowed: $rel"))
+                    }
+                    val mime = when (canonical.extension.lowercase()) {
+                        "mp4", "mkv", "webm" -> "video/mp4"
+                        "jpg", "jpeg" -> "image/jpeg"
+                        "png" -> "image/png"
+                        "webp" -> "image/webp"
+                        "mp3" -> "audio/mpeg"
+                        "pdf" -> "application/pdf"
+                        "txt" -> "text/plain"
+                        else -> "application/octet-stream"
+                    }
+                    newFixedLengthResponse(
+                        Response.Status.OK, mime,
+                        java.io.FileInputStream(canonical), canonical.length()
+                    ).apply {
+                        addHeader("Content-Disposition", "attachment; filename=\"${canonical.name}\"")
+                    }
+                }
                 session.method == Method.GET && session.uri == "/screen" -> {
                     // One round trip for a full cycle: ui dump + small JPEG
                     // screenshot (base64) + mouse state, so Muse does not

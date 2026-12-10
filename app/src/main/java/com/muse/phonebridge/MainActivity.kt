@@ -48,6 +48,17 @@ class MainActivity : AppCompatActivity() {
                 Uri.parse("package:$packageName")
             ))
         }
+        findViewById<Button>(R.id.mediaButton).setOnClickListener {
+            // Let Muse pull files (videos/photos) from shared folders.
+            val perms = mutableListOf(
+                android.Manifest.permission.READ_MEDIA_IMAGES,
+                android.Manifest.permission.READ_MEDIA_VIDEO
+            )
+            if (android.os.Build.VERSION.SDK_INT <= 32) {
+                perms.add(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            requestPermissions(perms.toTypedArray(), 1002)
+        }
         findViewById<Button>(R.id.startButton).setOnClickListener {
             if (server == null) {
                 server = CommandServer(token!!).apply { start() }
