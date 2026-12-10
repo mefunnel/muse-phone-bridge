@@ -293,30 +293,38 @@ class BridgeAccessibilityService : AccessibilityService() {
 
     var lastBoost: org.json.JSONObject? = null
 
-    /** Boost: kill cached background apps to free RAM for the app in use.
-     *  Only IMPORTANCE_CACHED processes are killed (Android kills these
-     *  itself under memory pressure); the foreground app, this bridge,
-     *  system packages, and services (e.g. music playback) are never
-     *  touched. Needs KILL_BACKGROUND_PROCESSES (normal permission). */
+    /** Boost: kill background processes of installed apps to free RAM for
+     *  the app in use. v0.5.3 tried killing by process importance, but on
+     *  this phone getRunningAppProcesses reports nothing killable (0 killed
+     *  twice), so this version enumerates installed packages instead and
+     *  kills each one's background processes directly. The OS itself
+     *  protects apps with a foreground service (e.g. music playback), and
+     *  we additionally skip this bridge, the foreground app, the Muse app,
+     *  the Tailscale VPN link, the launcher, and system packages.
+     *  Needs KILL_BACKGROUND_PROCESSES (normal permission). */
     fun boost(): Boolean {
         val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         val before = memoryInfo()
-        val done = mutableSetOf<String>()
-        var killed = 0
-        for (p in am.runningAppProcesses ?: emptyList()) {
-            if (p.importance < android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED) continue
-            for (pkg in p.pkgList) {
-                if (pkg == packageName || pkg == lastEventPackage) continue
-                if (pkg == "android" || pkg.startsWith("com.android.")) continue
-                if (!done.add(pkg)) continue
-                am.killBackgroundProcesses(pkg)
-                killed++
-            }
+        val skip = setOf(
+            packageName,
+            lastEventPackage,
+            "android",
+            "com.facebook.aura",
+            "com.tailscale.ipn",
+            "com.transsion.hilauncher"
+        )
+        var cleaned = 0
+        for (info in packageManager.getInstalledPackages(0)) {
+            val pkg = info.packageName
+            if (pkg in skip) continue
+            if (pkg.startsWith("com.android.")) continue
+            am.killBackgroundProcesses(pkg)
+            cleaned++
         }
-        Thread.sleep(500)
+        Thread.sleep(800)
         val after = memoryInfo()
         lastBoost = org.json.JSONObject().apply {
-            put("killed", killed)
+            put("cleaned", cleaned)
             put("mem_before_mb", before.availMem / 1024 / 1024)
             put("mem_after_mb", after.availMem / 1024 / 1024)
             put("mem_total_mb", after.totalMem / 1024 / 1024)
