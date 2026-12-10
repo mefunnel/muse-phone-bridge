@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
-import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
@@ -17,7 +16,6 @@ import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
 
-    private var server: CommandServer? = null
     private lateinit var statusText: TextView
     private lateinit var tokenText: TextView
 
@@ -67,18 +65,53 @@ class MainActivity : AppCompatActivity() {
             )
         }
         findViewById<Button>(R.id.startButton).setOnClickListener {
-            if (server == null) {
-                server = CommandServer(token!!, this).apply { start() }
-                startService(Intent(this, BridgeForegroundService::class.java))
-            }
+            // The foreground service owns the server now (v0.6.0): it
+            // starts it if needed and ignores a second start, so the
+            // status can no longer lie about it being stopped.
+            startService(Intent(this, BridgeForegroundService::class.java))
             refreshStatus()
         }
         findViewById<Button>(R.id.stopButton).setOnClickListener {
-            server?.stop()
-            server = null
             stopService(Intent(this, BridgeForegroundService::class.java))
             refreshStatus()
         }
+        findViewById<Button>(R.id.notificationButton).setOnClickListener {
+            // Let Muse see notifications (OTP arrived, render done,
+            // message in). The user toggles this app on in the list.
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        findViewById<Button>(R.id.brightnessButton).setOnClickListener {
+            // Let Muse set screen brightness directly (the Settings
+            // slider cannot be dragged by the bridge). Opens the
+            // "modify system settings" screen for this app.
+            startActivity(Intent(
+                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                Uri.parse("package:$packageName")
+            ))
+        }
+        findViewById<Button>(R.id.cameraButton).setOnClickListener {
+            // Camera permission, for the flashlight.
+            requestPermissions(
+                arrayOf(android.Manifest.permission.CAMERA),
+                1004
+            )
+        }
+        findViewById<Button>(R.id.floatingChatButton).setOnClickListener {
+            // Floating chat bubble: talk to Muse (type or speak)
+            // without opening the Muse app. Also asks for the mic so
+            // voice input works; typing works even without it.
+            requestPermissions(
+                arrayOf(android.Manifest.permission.RECORD_AUDIO),
+                1005
+            )
+            startService(Intent(this, FloatingChatService::class.java))
+            refreshStatus()
+        }
+        refreshStatus()
+    }
+
+    override fun onResume() {
+        super.onResume()
         refreshStatus()
     }
 
@@ -97,9 +130,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshStatus() {
         val svcOn = BridgeAccessibilityService.instance != null
+        val serverOn = BridgeForegroundService.isRunning()
         val ips = localIps().joinToString(", ")
-        statusText.text = "Status: server=${if (server != null) "running" else "stopped"} " +
-            "accessibility=${if (svcOn) "on" else "OFF"} ips=$ips :8080"
+        statusText.text = "Status: server=${if (serverOn) "running" else "stopped"} " +
+            "accessibility=${if (svcOn) "on" else "OFF"} " +
+            "notifications=${if (BridgeNotificationListener.connected) "on" else "off"} " +
+            "chat=${if (FloatingChatService.bubbleShown) "on" else "off"} ips=$ips :8080"
     }
 
     private fun localIps(): List<String> {

@@ -51,6 +51,10 @@ class BridgeAccessibilityService : AccessibilityService() {
          *  the button was visible in the dump). */
         @Volatile
         var lastActionDetail: String = ""
+
+        /** Flashlight state (set via setTorchMode). */
+        @Volatile
+        var flashlightOn = false
     }
 
     // ---- floating mouse cursor (v0.1.3) ----
@@ -469,6 +473,82 @@ class BridgeAccessibilityService : AccessibilityService() {
 
     /** Fast swipe (fling) for scrolling long lists: same stroke, short duration. */
     fun fling(x1: Float, y1: Float, x2: Float, y2: Float): Boolean = swipe(x1, y1, x2, y2, 100)
+
+    /** Scroll via the node's own scroll action (ACTION_SCROLL_FORWARD /
+     *  BACKWARD). The HiOS Settings app ignores dispatchGesture swipes
+     *  (list does not move, brightness slider does not drag), so this
+     *  node-based scroll is the way to move inside Settings. */
+    fun scroll(direction: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val node = findScrollable(root) ?: return false
+        val action = if (direction == "backward") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        return node.performAction(action)
+    }
+
+    private fun findScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isScrollable) return node
+        for (i in 0 until node.childCount) {
+            val found = findScrollable(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
+    }
+
+    /** Long press: a zero-distance swipe held for 700ms. */
+    fun longPress(x: Float, y: Float): Boolean = swipe(x, y, x, y, 700)
+
+    /** Two-finger pinch: fingers move apart (out=true, zoom in) or
+     *  together (out=false, zoom out) around (x, y). */
+    fun pinch(out: Boolean, x: Float, y: Float): Boolean {
+        val near = 50f
+        val far = 170f
+        val p1 = Path().apply {
+            if (out) { moveTo(x - near, y); lineTo(x - far, y) }
+            else { moveTo(x - far, y); lineTo(x - near, y) }
+        }
+        val p2 = Path().apply {
+            if (out) { moveTo(x + near, y); lineTo(x + far, y) }
+            else { moveTo(x + far, y); lineTo(x + near, y) }
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p1, 0, 300))
+            .addStroke(GestureDescription.StrokeDescription(p2, 0, 300))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    /** Set screen brightness 0-255. Needs the WRITE_SETTINGS grant
+     *  (button 8 in the app opens that screen); returns false when
+     *  the grant is missing. */
+    fun setBrightness(level: Int): Boolean {
+        if (!android.provider.Settings.System.canWrite(this)) return false
+        return try {
+            android.provider.Settings.System.putInt(
+                contentResolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS,
+                level.coerceIn(0, 255)
+            )
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Flashlight on/off. Needs the CAMERA runtime permission
+     *  (button 9 in the app). */
+    fun flashlight(on: Boolean): Boolean {
+        return try {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+            val id = cm.cameraIdList.firstOrNull() ?: return false
+            cm.setTorchMode(id, on)
+            flashlightOn = on
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
 
     /** Poll the UI tree until text appears, or timeout (max 60s). Useful for
      *  waiting out ads or a video finishing instead of guessing sleep times. */

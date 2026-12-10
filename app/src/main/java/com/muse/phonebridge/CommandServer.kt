@@ -19,6 +19,42 @@ import org.json.JSONObject
  */
 class CommandServer(private val token: String, private val context: android.content.Context) : NanoHTTPD(8080) {
 
+    companion object {
+        /** Floating-chat queues (v0.6.0). The chat bubble on the phone
+         *  sends user messages here (POST /chat_send); Muse's cloud
+         *  side reads them (GET /chat_inbox) and writes its reply
+         *  (POST /chat_reply), which the bubble polls (GET /chat_reply).
+         *  Kept in memory only, never written to files. */
+        data class ChatMsg(val id: Long, val text: String, val time: Long)
+
+        private val chatLock = Any()
+        private val inbox = mutableListOf<ChatMsg>()
+        private var reply: ChatMsg? = null
+        private var seq = 0L
+
+        fun chatInboxAdd(text: String): Long = synchronized(chatLock) {
+            val id = ++seq
+            inbox.add(ChatMsg(id, text, System.currentTimeMillis()))
+            id
+        }
+
+        fun chatInboxPeek(): List<ChatMsg> = synchronized(chatLock) { inbox.toList() }
+
+        fun chatReplySet(text: String, ackUpToId: Long): Long = synchronized(chatLock) {
+            val id = ++seq
+            reply = ChatMsg(id, text, System.currentTimeMillis())
+            inbox.removeAll { it.id <= ackUpToId }
+            id
+        }
+
+        fun chatReplyGet(): ChatMsg? = synchronized(chatLock) { reply }
+
+        fun chatClear() = synchronized(chatLock) {
+            inbox.clear()
+            reply = null
+        }
+    }
+
     override fun serve(session: IHTTPSession): Response {
         if (session.headers["x-bridge-token"] != token) {
             return json(401, JSONObject().put("ok", false).put("error", "bad token"))
@@ -49,7 +85,101 @@ class CommandServer(private val token: String, private val context: android.cont
                         put("total_mem_mb", mi?.totalMem?.div(1024 * 1024) ?: -1)
                         put("low_memory", mi?.lowMemory ?: false)
                         put("auto_skip_ads", BridgeAccessibilityService.autoSkipAds)
+                        put("notification_listener_on", BridgeNotificationListener.connected)
+                        put("can_write_settings", android.provider.Settings.System.canWrite(context))
+                        put("flashlight_on", BridgeAccessibilityService.flashlightOn)
+                        put("floating_chat_shown", FloatingChatService.bubbleShown)
+                        put("chat_pending", chatInboxPeek().size)
                     })
+                }
+                session.method == Method.GET && session.uri == "/apps" -> {
+                    // List every installed app: package, label, whether it
+                    // can be launched, whether it is a system app.
+                    // Lets Muse open apps by name and verify coverage
+                    // without guessing package names.
+                    val arr = JSONArray()
+                    for (info in context.packageManager.getInstalledPackages(0)) {
+                        val label = try {
+                            info.applicationInfo?.loadLabel(context.packageManager)?.toString() ?: info.packageName
+                        } catch (e: Exception) {
+                            info.packageName
+                        }
+                        val launchable = context.packageManager.getLaunchIntentForPackage(info.packageName) != null
+                        val system = (info.applicationInfo?.flags ?: 0) and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
+                        arr.put(JSONObject().apply {
+                            put("package", info.packageName)
+                            put("label", label)
+                            put("launchable", launchable)
+                            put("system", system)
+                        })
+                    }
+                    json(200, JSONObject().put("ok", true).put("count", arr.length()).put("apps", arr))
+                }
+                session.method == Method.GET && session.uri == "/notifications" -> {
+                    // Recent notifications: ?limit=20 (default), max 50.
+                    // Needs the notification listener enabled (button 7
+                    // in the app). Notification text can contain message
+                    // previews: same care as SMS, never saved to files.
+                    val limit = (session.parameters["limit"]?.firstOrNull()?.toIntOrNull() ?: 20).coerceIn(1, 50)
+                    if (!BridgeNotificationListener.connected) {
+                        return json(403, JSONObject().put("ok", false).put("error", "notification listener not enabled: press button 7 in the app"))
+                    }
+                    val arr = JSONArray()
+                    for (n in BridgeNotificationListener.recent(limit)) {
+                        arr.put(JSONObject().apply {
+                            put("package", n.pkg)
+                            put("title", n.title)
+                            put("text", n.text)
+                            put("time", n.time)
+                        })
+                    }
+                    json(200, JSONObject().put("ok", true).put("notifications", arr))
+                }
+                session.method == Method.GET && session.uri == "/chat_inbox" -> {
+                    val arr = JSONArray()
+                    for (m in chatInboxPeek()) {
+                        arr.put(JSONObject().apply {
+                            put("id", m.id)
+                            put("text", m.text)
+                            put("time", m.time)
+                        })
+                    }
+                    json(200, JSONObject().put("ok", true).put("messages", arr))
+                }
+                session.method == Method.POST && session.uri == "/chat_send" -> {
+                    val req = readJsonBody(session)
+                    val text = req.optString("text", "").trim()
+                    if (text.isEmpty()) {
+                        return json(400, JSONObject().put("ok", false).put("error", "empty text"))
+                    }
+                    json(200, JSONObject().put("ok", true).put("id", chatInboxAdd(text)))
+                }
+                session.method == Method.GET && session.uri == "/chat_reply" -> {
+                    val r = chatReplyGet()
+                    val obj = JSONObject().put("ok", true)
+                    if (r != null) {
+                        obj.put("reply", JSONObject().apply {
+                            put("id", r.id)
+                            put("text", r.text)
+                            put("time", r.time)
+                        })
+                    } else {
+                        obj.put("reply", JSONObject.NULL)
+                    }
+                    json(200, obj)
+                }
+                session.method == Method.POST && session.uri == "/chat_reply" -> {
+                    val req = readJsonBody(session)
+                    val text = req.optString("text", "").trim()
+                    if (text.isEmpty()) {
+                        return json(400, JSONObject().put("ok", false).put("error", "empty text"))
+                    }
+                    val id = chatReplySet(text, req.optLong("ack_up_to_id", Long.MAX_VALUE))
+                    json(200, JSONObject().put("ok", true).put("id", id))
+                }
+                session.method == Method.POST && session.uri == "/chat_clear" -> {
+                    chatClear()
+                    json(200, JSONObject().put("ok", true))
                 }
                 session.method == Method.GET && session.uri == "/files" -> {
                     // List files in a shared folder: ?dir=Download (default),
@@ -431,6 +561,22 @@ class CommandServer(private val token: String, private val context: android.cont
             "mouse_move" -> svc.moveMouse(req.optInt("x", 360), req.optInt("y", 800))
             "mouse_click" -> svc.clickMouse()
             "mouse_hide" -> svc.hideMouse()
+            "scroll" -> svc.scroll(req.optString("direction", "forward"))
+            "long_press" -> svc.longPress(req.optDouble("x").toFloat(), req.optDouble("y").toFloat())
+            "pinch" -> svc.pinch(
+                req.optBoolean("out", true),
+                req.optDouble("x", 360.0).toFloat(), req.optDouble("y", 800.0).toFloat()
+            )
+            "brightness_set" -> svc.setBrightness(req.optInt("level", 128))
+            "flashlight" -> svc.flashlight(req.optBoolean("on", true))
+            "floating_chat" -> {
+                if (req.optBoolean("show", true)) {
+                    context.startForegroundService(android.content.Intent(context, FloatingChatService::class.java))
+                } else {
+                    context.stopService(android.content.Intent(context, FloatingChatService::class.java))
+                }
+                true
+            }
             "sleep" -> { Thread.sleep(req.optInt("ms", 200).toLong()); true }
             "ui" -> true
             else -> return JSONObject().put("ok", false).put("error", "unknown action: $action")
@@ -447,6 +593,16 @@ class CommandServer(private val token: String, private val context: android.cont
             }
             if (action == "tap_text" || action == "type_text") {
                 put("detail", BridgeAccessibilityService.lastActionDetail)
+            }
+            if (action == "brightness_set") {
+                put("brightness", svc.brightness())
+                put("can_write_settings", android.provider.Settings.System.canWrite(context))
+            }
+            if (action == "flashlight") {
+                put("flashlight_on", BridgeAccessibilityService.flashlightOn)
+            }
+            if (action == "floating_chat") {
+                put("floating_chat_shown", FloatingChatService.bubbleShown)
             }
             put("package", BridgeAccessibilityService.lastEventPackage ?: JSONObject.NULL)
         }
