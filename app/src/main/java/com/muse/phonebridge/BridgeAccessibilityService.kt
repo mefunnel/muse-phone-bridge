@@ -128,8 +128,13 @@ class BridgeAccessibilityService : AccessibilityService() {
         val params = cursorParams ?: return false
         // Glide smoothly instead of teleporting: step toward the target
         // every 15ms so the user can follow the cursor (150ms total).
+        // v0.6.9: wait for the glide to finish before returning, so a
+        // screenshot taken right after a move sees the cursor exactly
+        // at the target instead of mid-glide (the old async glide made
+        // the circle look offset from the real tap / teleporting).
         val fromX = cursorX; val fromY = cursorY
         val steps = 10
+        val done = java.util.concurrent.CountDownLatch(1)
         for (i in 1..steps) {
             val sx = fromX + (x - fromX) * i / steps
             val sy = fromY + (y - fromY) * i / steps
@@ -141,8 +146,10 @@ class BridgeAccessibilityService : AccessibilityService() {
                 try {
                     (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(view, params)
                 } catch (e: Exception) { mouseError = e.toString() }
+                if (i == steps) done.countDown()
             }, delay)
         }
+        done.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
         cursorX = x; cursorY = y
         return true
     }

@@ -340,13 +340,32 @@ class CommandServer(private val token: String, private val context: android.cont
                     // Run several actions in one HTTP round trip, e.g.
                     // {"actions":[{"action":"mouse_move","x":100,"y":200},
                     //  {"action":"sleep","ms":150},{"action":"mouse_click"}]}
+                    // v0.6.9: "stop_on_error":true stops at the first
+                    // failed step so a long script does not run blind
+                    // after a miss; per-action "retry":N retries a
+                    // flaky step (400ms apart, max 5). Defaults keep
+                    // the old behaviour (run everything, no retries).
                     val req = readJsonBody(session)
                     val actions = req.optJSONArray("actions") ?: org.json.JSONArray()
+                    val stopOnError = req.optBoolean("stop_on_error", false)
                     val results = org.json.JSONArray()
+                    var stoppedAt = -1
                     for (i in 0 until actions.length()) {
-                        results.put(runCommand(actions.getJSONObject(i)))
+                        val act = actions.getJSONObject(i)
+                        val retries = act.optInt("retry", 0).coerceIn(0, 5)
+                        var res = runCommand(act)
+                        var attempt = 0
+                        while (!res.optBoolean("ok", false) && attempt < retries) {
+                            Thread.sleep(400)
+                            res = runCommand(act)
+                            attempt++
+                        }
+                        results.put(res)
+                        if (stopOnError && !res.optBoolean("ok", false)) { stoppedAt = i; break }
                     }
-                    json(200, JSONObject().put("ok", true).put("results", results))
+                    val out = JSONObject().put("ok", true).put("results", results)
+                    if (stoppedAt >= 0) out.put("stopped_at", stoppedAt)
+                    json(200, out)
                 }
                 session.method == Method.POST && session.uri == "/command" -> {
                     val req = readJsonBody(session)
