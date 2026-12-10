@@ -152,6 +152,19 @@ class BridgeAccessibilityService : AccessibilityService() {
                 node.recycle()
                 return ok
             }
+            // Fallback: GenV's Create button has no clickable ancestor.
+            // Tap the center of the smallest ancestor that has real bounds.
+            var anc: AccessibilityNodeInfo? = node
+            while (anc != null) {
+                val rect = Rect()
+                anc.getBoundsInScreen(rect)
+                if (rect.width() > 0 && rect.height() > 0 && rect.centerY() > 0) {
+                    val x = rect.centerX().toFloat(); val y = rect.centerY().toFloat()
+                    node.recycle()
+                    return tapXY(x, y)
+                }
+                anc = anc.parent
+            }
             node.recycle()
         }
         return false
