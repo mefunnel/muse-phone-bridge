@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MusePhoneBridge</string>
+    <string name="accessibility_description">MusePhoneBridge uses Accessibility to tap, type and open apps on this phone when Muse sends a command over your private Tailscale network. Turn it on only when you want Muse to operate this phone.</string>
+</resources>
