@@ -9,7 +9,11 @@ import org.json.JSONObject
  * Tiny HTTP server on port 8080.
  * Reach it only over the private Tailscale network (100.x) or the
  * phone's own Wi-Fi LAN address. Every request must carry the token
- * shown in MainActivity as header X-Bridge-Token.
+ * shown in MainActivity as header X-Bridge-Token — except
+ * GET /chat_pending (v0.6.7), which is intentionally unauthenticated:
+ * it reveals only a pending count + a monotonic sequence number, no
+ * message content, so the cloud's lightweight voice hook can poll it
+ * without holding the bridge token.
  *
  * POST /command  {"action":"launch|tap_text|type_text|tap_xy|swipe|back|home|ui",
  *                 "package":"com.ainate.ai.video.generate",
@@ -56,6 +60,15 @@ class CommandServer(private val token: String, private val context: android.cont
     }
 
     override fun serve(session: IHTTPSession): Response {
+        // v0.6.7: unauthenticated pending-count probe (see class doc).
+        if (session.method == Method.GET && session.uri == "/chat_pending") {
+            val msgs = chatInboxPeek()
+            return json(200, JSONObject().apply {
+                put("ok", true)
+                put("pending", msgs.size)
+                put("last_seq", msgs.lastOrNull()?.id ?: 0)
+            })
+        }
         if (session.headers["x-bridge-token"] != token) {
             return json(401, JSONObject().put("ok", false).put("error", "bad token"))
         }
