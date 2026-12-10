@@ -38,6 +38,12 @@ class CommandServer(private val token: String, private val context: android.cont
                         put("capture_on", ScreenCaptureService.instance != null)
                         put("capture_has_frame", ScreenCaptureService.lastBitmap != null)
                         put("capture_error", ScreenCaptureService.lastError ?: JSONObject.NULL)
+                        val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+                        put("music_volume", am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
+                        put("music_volume_max", am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC))
+                        put("battery_pct", svc?.batteryPct() ?: -1)
+                        put("brightness", svc?.brightness() ?: -1)
+                        put("device_model", android.os.Build.MODEL)
                     })
                 }
                 session.method == Method.GET && session.uri == "/files" -> {
@@ -359,6 +365,19 @@ class CommandServer(private val token: String, private val context: android.cont
             )
             "back" -> svc.back()
             "home" -> svc.home()
+            "recents" -> svc.recents()
+            "lock_screen" -> svc.lockScreen()
+            "power_dialog" -> svc.powerDialog()
+            "clipboard_get" -> true
+            "clipboard_set" -> svc.clipboardSet(req.optString("text"))
+            "volume_up" -> svc.volumeUp()
+            "volume_down" -> svc.volumeDown()
+            "volume_set" -> svc.volumeSet(req.optInt("level", 10))
+            "fling" -> svc.fling(
+                req.optDouble("x").toFloat(), req.optDouble("y").toFloat(),
+                req.optDouble("x2").toFloat(), req.optDouble("y2").toFloat()
+            )
+            "wait_for_text" -> svc.waitForText(req.optString("text"), req.optInt("timeout_ms", 15000).toLong())
             "mouse_show" -> svc.showMouse()
             "mouse_move" -> svc.moveMouse(req.optInt("x", 360), req.optInt("y", 800))
             "mouse_click" -> svc.clickMouse()
@@ -371,6 +390,11 @@ class CommandServer(private val token: String, private val context: android.cont
             put("ok", ok)
             put("action", action)
             if (action == "ui") put("ui", svc.dumpUi())
+            if (action == "clipboard_get") put("text", svc.clipboardGet() ?: JSONObject.NULL)
+            if (action.startsWith("volume")) {
+                put("volume", svc.musicVolume())
+                put("volume_max", svc.musicVolumeMax())
+            }
             put("package", BridgeAccessibilityService.lastEventPackage ?: JSONObject.NULL)
         }
     }

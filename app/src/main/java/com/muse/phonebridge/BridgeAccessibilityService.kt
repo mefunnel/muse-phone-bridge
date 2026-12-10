@@ -176,8 +176,12 @@ class BridgeAccessibilityService : AccessibilityService() {
             while (target != null && !target.isClickable) target = target.parent
             if (target != null) {
                 val ok = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                node.recycle()
-                return ok
+                if (ok) {
+                    node.recycle()
+                    return true
+                }
+                // performAction failed (e.g. Vibes send button): fall through
+                // to the tapXY fallback below instead of giving up.
             }
             // Fallback: GenV's Create button has no clickable ancestor.
             // Tap the center of the smallest ancestor that has real bounds.
@@ -246,6 +250,84 @@ class BridgeAccessibilityService : AccessibilityService() {
 
     fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
     fun home(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+    fun recents(): Boolean = performGlobalAction(GLOBAL_ACTION_RECENTS)
+    fun lockScreen(): Boolean = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+    fun powerDialog(): Boolean = performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+
+    // Clipboard (no permission needed).
+    fun clipboardGet(): String? {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = cm.primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        return clip.getItemAt(0).text?.toString()
+    }
+
+    fun clipboardSet(text: String): Boolean {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Muse", text))
+        return true
+    }
+
+    /** Battery percent, or -1 if unknown. */
+    fun batteryPct(): Int {
+        val intent = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            ?: return -1
+        val level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1)
+        if (level < 0 || scale <= 0) return -1
+        return (level * 100 / scale)
+    }
+
+    /** Screen brightness 0-255, or -1 if unknown. Read-only; changing it
+     *  needs the WRITE_SETTINGS grant, which is a separate step. */
+    fun brightness(): Int = try {
+        android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS)
+    } catch (e: Exception) {
+        -1
+    }
+
+    // Media volume. FLAG_SHOW_UI shows the system volume panel on the phone.
+    private fun audioManager(): android.media.AudioManager =
+        getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+
+    fun volumeUp(): Boolean {
+        audioManager().adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+        return true
+    }
+
+    fun volumeDown(): Boolean {
+        audioManager().adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+        return true
+    }
+
+    fun volumeSet(level: Int): Boolean {
+        val am = audioManager()
+        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, level.coerceIn(0, am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)), android.media.AudioManager.FLAG_SHOW_UI)
+        return true
+    }
+
+    fun musicVolume(): Int = audioManager().getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+    fun musicVolumeMax(): Int = audioManager().getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+
+    /** Fast swipe (fling) for scrolling long lists: same stroke, short duration. */
+    fun fling(x1: Float, y1: Float, x2: Float, y2: Float): Boolean = swipe(x1, y1, x2, y2, 100)
+
+    /** Poll the UI tree until text appears, or timeout (max 60s). Useful for
+     *  waiting out ads or a video finishing instead of guessing sleep times. */
+    fun waitForText(text: String, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs.coerceIn(0, 60000)
+        while (System.currentTimeMillis() < deadline) {
+            val root = rootInActiveWindow
+            if (root != null) {
+                val nodes = root.findAccessibilityNodeInfosByText(text)
+                val found = nodes.isNotEmpty()
+                nodes.forEach { it.recycle() }
+                if (found) return true
+            }
+            Thread.sleep(300)
+        }
+        return false
+    }
 
     fun dumpUi(maxChars: Int = 4000): String {
         val root = rootInActiveWindow ?: return ""
