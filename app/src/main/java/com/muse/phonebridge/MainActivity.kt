@@ -61,7 +61,7 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.startButton).setOnClickListener {
             if (server == null) {
-                server = CommandServer(token!!).apply { start() }
+                server = CommandServer(token!!, this).apply { start() }
                 startService(Intent(this, BridgeForegroundService::class.java))
             }
             refreshStatus()

@@ -16,7 +16,7 @@ import org.json.JSONObject
  * GET  /status   {"ok":true,"service":true,"package":"..."}
  * GET  /ui       {"ok":true,"ui":"...visible text..."}
  */
-class CommandServer(private val token: String) : NanoHTTPD(8080) {
+class CommandServer(private val token: String, private val context: android.content.Context) : NanoHTTPD(8080) {
 
     override fun serve(session: IHTTPSession): Response {
         if (session.headers["x-bridge-token"] != token) {
@@ -41,12 +41,14 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
                 }
                 session.method == Method.GET && session.uri == "/files" -> {
                     // List files in a shared folder: ?dir=Download (default),
-                    // DCIM, Pictures, Movies, Documents. Token required.
+                    // DCIM, Pictures, Movies, Documents, or a subfolder
+                    // like DCIM/Vibes. Token required.
                     val dirName = session.parameters["dir"]?.firstOrNull() ?: "Download"
                     val root = android.os.Environment.getExternalStorageDirectory()
                     val dir = java.io.File(root, dirName)
                     val allowed = setOf("Download", "DCIM", "Pictures", "Movies", "Documents", "Music")
-                    if (dirName !in allowed || !dir.isDirectory) {
+                    val top = dirName.split("/").firstOrNull()
+                    if (top !in allowed || dirName.contains("..") || !dir.isDirectory) {
                         return json(400, JSONObject().put("ok", false).put("error", "unknown dir: $dirName"))
                     }
                     val arr = org.json.JSONArray()
@@ -85,13 +87,44 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
                         "txt" -> "text/plain"
                         else -> "application/octet-stream"
                     }
-                    newFixedLengthResponse(
-                        Response.Status.OK, mime,
-                        java.io.FileInputStream(canonical), canonical.length()
-                    ).apply {
-                        addHeader("Content-Disposition", "attachment; filename=\"${canonical.name}\"")
+                    // Direct file open first; on Android 14 it can fail with
+                    // EACCES for shared media, so fall back to MediaStore.
+                    try {
+                        return newFixedLengthResponse(
+                            Response.Status.OK, mime,
+                            java.io.FileInputStream(canonical), canonical.length()
+                        ).apply {
+                            addHeader("Content-Disposition", "attachment; filename=\"${canonical.name}\"")
+                        }
+                    } catch (e: Exception) {
+                        val stream = openViaMediaStore(canonical.path)
+                            ?: return json(500, JSONObject().put("ok", false).put("error", e.message ?: "open failed"))
+                        return newChunkedResponse(Response.Status.OK, mime, stream).apply {
+                            addHeader("Content-Disposition", "attachment; filename=\"${canonical.name}\"")
+                        }
                     }
                 }
+
+    /** Open a shared media file through MediaStore when direct file access is denied. */
+    private fun openViaMediaStore(path: String): java.io.InputStream? {
+        return try {
+            val uri = android.provider.MediaStore.Files.getContentUri("external")
+            val cursor = context.contentResolver.query(
+                uri,
+                arrayOf(android.provider.MediaStore.MediaColumns._ID),
+                "${android.provider.MediaStore.MediaColumns.DATA}=?",
+                arrayOf(path), null
+            ) ?: return null
+            cursor.use {
+                if (!it.moveToFirst()) return null
+                val id = it.getLong(0)
+                val fileUri = android.content.ContentUris.withAppendedId(uri, id)
+                context.contentResolver.openInputStream(fileUri)
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
                 session.method == Method.GET && session.uri == "/screen" -> {
                     // One round trip for a full cycle: ui dump + small JPEG
                     // screenshot (base64) + mouse state, so Muse does not
