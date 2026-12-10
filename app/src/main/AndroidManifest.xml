@@ -14,7 +14,7 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <!-- Camera: flashlight only. -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Microphone: voice input in the floating chat bubble. -->
+    <!-- Microphone: wake-word listening + voice commands. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Lets Muse set screen brightness directly (the Settings slider
          cannot be dragged by the bridge). Granted by the user in
@@ -27,6 +27,7 @@
          apps and Muse can open any app by package name. This is a sideloaded
          personal agent app, never distributed through Google Play. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
@@ -82,5 +83,13 @@
             android:name=".FloatingChatService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
