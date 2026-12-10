@@ -79,6 +79,7 @@ class FloatingChatService : Service() {
     private var listening = false
     private var lastReplyId = -1L
     private var lastUserText = ""
+    private var lastSendError = ""
     private val handler = Handler(Looper.getMainLooper())
 
     private val poller = object : Runnable {
@@ -157,6 +158,9 @@ class FloatingChatService : Service() {
             conn.disconnect()
             JSONObject(body).optLong("id", -1)
         } catch (e: Exception) {
+            // v0.6.2: keep the reason so the sheet can show it instead
+            // of a generic "server not working" message.
+            lastSendError = (e.javaClass.simpleName + ": " + (e.message ?: "")).take(80)
             -1
         }
     }
@@ -414,8 +418,8 @@ class FloatingChatService : Service() {
             val id = postChatSend(text)
             if (id < 0) {
                 handler.post {
-                    setStatus("ส่งไม่ได้ — เซิร์ฟเวอร์บริดจ์ไม่ทำงาน")
-                    Toast.makeText(this, "ส่งไม่ได้ — เซิร์ฟเวอร์บริดจ์ไม่ทำงาน", Toast.LENGTH_LONG).show()
+                    setStatus("ส่งไม่ได้: $lastSendError")
+                    Toast.makeText(this, "ส่งไม่ได้: $lastSendError", Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
