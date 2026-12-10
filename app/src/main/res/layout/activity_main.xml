@@ -12,7 +12,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="MusePhoneBridge v0.6.3"
+        android:text="MusePhoneBridge v0.6.4"
         android:textSize="22sp"
         android:textStyle="bold" />
 
@@ -99,20 +99,6 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:text="10. Voice assistant — say Jarvis (no icon)" />
-
-    <EditText
-        android:id="@+id/picoKeyInput"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:hint="Picovoice AccessKey (free: console.picovoice.ai)" />
-
-    <Button
-        android:id="@+id/savePicoKeyButton"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="Save wake-word key" />
 
     <Button
         android:id="@+id/stopButton"
