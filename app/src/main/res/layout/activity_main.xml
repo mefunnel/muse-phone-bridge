@@ -8,7 +8,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="MusePhoneBridge v0.3.1"
+        android:text="MusePhoneBridge v0.4.0"
         android:textSize="22sp"
         android:textStyle="bold" />
 
@@ -60,6 +60,13 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:text="5. Allow file access (let Muse pull videos/photos)" />
+
+    <Button
+        android:id="@+id/smsButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="6. Allow SMS access (let Muse read OTP codes)" />
 
     <Button
         android:id="@+id/stopButton"
