@@ -154,11 +154,18 @@ class BridgeAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     fun launchApp(packageName: String): Boolean {
+        // Android 11+ hides most installed packages from getLaunchIntentForPackage
+        // unless the app declares QUERY_ALL_PACKAGES (see AndroidManifest).
+        // Fall back to an explicit MAIN/LAUNCHER intent if that returns null.
         val intent = packageManager.getLaunchIntentForPackage(packageName)
-            ?: return false
+            ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(intent)
-        return true
+        return try {
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 
     fun tapText(text: String): Boolean {
