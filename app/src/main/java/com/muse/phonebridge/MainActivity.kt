@@ -68,11 +68,11 @@ class MainActivity : AppCompatActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 1001 && resultCode == Activity.RESULT_OK && data != null) {
-            val intent = Intent(this, ScreenCaptureService::class.java).apply {
-                putExtra("resultCode", resultCode)
-                putExtra("resultData", data)
-            }
-            startForegroundService(intent)
+            // Keep the capture token in static fields: re-parcelling the
+            // result Intent through a service Intent can break its token.
+            ScreenCaptureService.resultCode = resultCode
+            ScreenCaptureService.resultData = data
+            startForegroundService(Intent(this, ScreenCaptureService::class.java))
         }
         refreshStatus()
     }

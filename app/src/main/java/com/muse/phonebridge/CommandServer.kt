@@ -34,6 +34,9 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
                         put("mouse_x", svc?.cursorX ?: 0)
                         put("mouse_y", svc?.cursorY ?: 0)
                         put("mouse_error", svc?.mouseError ?: JSONObject.NULL)
+                        put("capture_on", ScreenCaptureService.instance != null)
+                        put("capture_has_frame", ScreenCaptureService.lastBitmap != null)
+                        put("capture_error", ScreenCaptureService.lastError ?: JSONObject.NULL)
                     })
                 }
                 session.method == Method.GET && session.uri == "/screenshot" -> {

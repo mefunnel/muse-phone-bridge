@@ -53,11 +53,14 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val code = intent?.getIntExtra("resultCode", 0) ?: resultCode
-        val data = intent?.getParcelableExtra<Intent>("resultData") ?: resultData
+        val code = resultCode.takeIf { it != 0 }
+            ?: intent?.getIntExtra("resultCode", 0) ?: 0
+        val data = resultData ?: intent?.getParcelableExtra<Intent>("resultData")
         if (code != 0 && data != null) {
             resultCode = code; resultData = data
             startCapture(code, data)
+        } else {
+            lastError = "no capture token: resultCode=$code data=$data"
         }
         return START_STICKY
     }
