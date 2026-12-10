@@ -11,8 +11,8 @@ android {
         applicationId = "com.muse.phonebridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 35
-        versionName = "0.6.8"
+        versionCode = 36
+        versionName = "0.6.9"
     }
 
     buildTypes {
