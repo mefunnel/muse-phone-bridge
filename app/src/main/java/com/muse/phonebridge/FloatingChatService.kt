@@ -99,7 +99,20 @@ class FloatingChatService : Service() {
         tts = TextToSpeech(this) { st ->
             if (st == TextToSpeech.SUCCESS) tts?.language = Locale("th", "TH")
         }
-        startForeground(3, buildNotification())
+        // v0.6.6: if the full notification (with actions) fails to
+        // build, fall back to a minimal one instead of crashing —
+        // the service must stay alive to show what went wrong.
+        try {
+            startForeground(3, buildNotification())
+        } catch (e: Throwable) {
+            val fallback = Notification.Builder(this, "chat")
+                .setContentTitle("Muse — ผู้ช่วยเสียง")
+                .setContentText("แจ้งเตือนผิดพลาด: ${e.message?.take(60)}")
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setOngoing(true)
+                .build()
+            startForeground(3, fallback)
+        }
         handler.post(poller)
         startWakeWord()
     }
@@ -147,13 +160,30 @@ class FloatingChatService : Service() {
                 if (!File(dest, "conf/model.conf").exists()) {
                     copyAssets("model-en-us-small", dest)
                 }
+                // v0.6.6: verify the model is complete BEFORE loading
+                // it — a missing/corrupt file can crash the process in
+                // native code, where no catch (Exception) can save it.
+                val need = listOf("conf/model.conf", "am/final.mdl")
+                for (f in need) {
+                    if (!File(dest, f).exists()) {
+                        throw IllegalStateException("model file missing: $f")
+                    }
+                }
+                val sizeMb = dest.walkTopDown().filter { it.isFile }
+                    .sumOf { it.length() } / (1024 * 1024)
+                if (sizeMb < 20) {
+                    throw IllegalStateException("model incomplete: ${sizeMb}MB")
+                }
                 model = Model(dest.absolutePath)
                 modelInitRunning = false
                 handler.post { if (running) onReady() }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // v0.6.6: catch Throwable, not just Exception — a
+                // missing native library throws UnsatisfiedLinkError
+                // (an Error), which used to kill the whole app.
                 modelInitRunning = false
                 handler.post {
-                    statusLine = "เตรียมโมเดลเสียงไม่ได้: ${e.message?.take(60)}"
+                    statusLine = "เตรียมโมเดลเสียงไม่ได้: ${e.javaClass.simpleName} ${e.message?.take(60)}"
                     updateNotification()
                 }
             }
@@ -223,8 +253,9 @@ class FloatingChatService : Service() {
                 speechService?.startListening(voskListener)
                 statusLine = "กำลังรอคำว่า Jarvis…"
                 updateNotification()
-            } catch (e: Exception) {
-                statusLine = "เริ่มฟังคำปลุกไม่ได้: ${e.message?.take(60)}"
+            } catch (e: Throwable) {
+                // v0.6.6: catch Throwable here too (see above).
+                statusLine = "เริ่มฟังคำปลุกไม่ได้: ${e.javaClass.simpleName} ${e.message?.take(60)}"
                 updateNotification()
             }
         }
