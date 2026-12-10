@@ -11,8 +11,8 @@ android {
         applicationId = "com.muse.phonebridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.6.3"
+        versionCode = 31
+        versionName = "0.6.4"
     }
 
     buildTypes {
@@ -35,5 +35,6 @@ dependencies {
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // Wake-word engine for the voice assistant ("Jarvis").
-    implementation("ai.picovoice:porcupine-android:4.0.2")
+    // Vosk: open source, on-device, no account/key.
+    implementation("com.alphacephei:vosk-android:0.3.75")
 }
