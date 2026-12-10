@@ -104,11 +104,17 @@ class BridgeAccessibilityService : AccessibilityService() {
                 val params = WindowManager.LayoutParams(
                     size, size,
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT
                 ).apply {
                     // x/y must be absolute screen coords, not center offsets,
                     // otherwise the visible cursor lands far from the real tap.
+                    // v0.6.10: FLAG_LAYOUT_IN_SCREEN makes the overlay use
+                    // full-screen coords; without it the WindowManager
+                    // insets the window below the status bar, so the
+                    // circle showed ~58px lower than the real tap point
+                    // (measured 2026-12-10: target (360,800), circle at
+                    // ~(360,858); status bar is ~58px tall).
                     gravity = android.view.Gravity.TOP or android.view.Gravity.START
                     x = cursorX - size / 2; y = cursorY - size / 2
                 }
