@@ -174,10 +174,9 @@ class BridgeAccessibilityService : AccessibilityService() {
             if (now - lastSkipMs < 1000) return
             val root = rootInActiveWindow ?: return
             for (label in listOf("ข้ามโฆษณา", "ข้าม")) {
-                // findAccessibilityNodeInfosByText matches substrings, so
-                // filter to exact text: a bare "ข้าม" on some other button
-                // inside YouTube must not get clicked by mistake.
-                val nodes = root.findAccessibilityNodeInfosByText(label)
+                // findNodesByText is a manual walk: the framework search
+                // misses nodes this walk finds (see tapText).
+                val nodes = findNodesByText(root, label)
                 for (node in nodes) {
                     if (node.text?.toString() != label && node.contentDescription?.toString() != label) { node.recycle(); continue }
                     var target: AccessibilityNodeInfo? = node
@@ -212,8 +211,13 @@ class BridgeAccessibilityService : AccessibilityService() {
 
     fun tapText(text: String): Boolean {
         val root = rootInActiveWindow ?: run { lastActionDetail = "tap_text: no root"; return false }
-        val nodes = root.findAccessibilityNodeInfosByText(text)
-        lastActionDetail = "tap_text: nodes=${nodes.size}"
+        // Manual walk, not the framework search: on Vibes the framework
+        // findAccessibilityNodeInfosByText() returns 0 nodes for text
+        // that this same walk finds (e.g. the send button).
+        val nodes = findNodesByText(root, text)
+        val apiNodes = root.findAccessibilityNodeInfosByText(text)
+        lastActionDetail = "tap_text: nodes=${nodes.size} api=${apiNodes.size}"
+        apiNodes.forEach { it.recycle() }
         for (node in nodes) {
             var target: AccessibilityNodeInfo? = node
             while (target != null && !target.isClickable) target = target.parent
@@ -246,6 +250,22 @@ class BridgeAccessibilityService : AccessibilityService() {
         }
         lastActionDetail += " -> false"
         return false
+    }
+
+    /** Manual tree walk matching node text or contentDescription.
+     *  The framework's findAccessibilityNodeInfosByText() returns 0
+     *  nodes for text this walk finds (seen on Vibes' send button and
+     *  other Thai labels), so every text search in this service uses
+     *  this walk instead. */
+    private fun findNodesByText(root: AccessibilityNodeInfo, query: String, out: MutableList<AccessibilityNodeInfo> = mutableListOf()): List<AccessibilityNodeInfo> {
+        val text = root.text?.toString().orEmpty()
+        val desc = root.contentDescription?.toString().orEmpty()
+        if (text.contains(query) || desc.contains(query)) out.add(root)
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            findNodesByText(child, query, out)
+        }
+        return out
     }
 
     fun typeText(text: String): Boolean {
@@ -457,9 +477,8 @@ class BridgeAccessibilityService : AccessibilityService() {
         while (System.currentTimeMillis() < deadline) {
             val root = rootInActiveWindow
             if (root != null) {
-                val nodes = root.findAccessibilityNodeInfosByText(text)
+                val nodes = findNodesByText(root, text)
                 val found = nodes.isNotEmpty()
-                nodes.forEach { it.recycle() }
                 if (found) return true
             }
             Thread.sleep(300)

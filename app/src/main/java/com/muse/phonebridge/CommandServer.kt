@@ -294,9 +294,7 @@ class CommandServer(private val token: String, private val context: android.cont
                     // Run several actions in one HTTP round trip, e.g.
                     // {"actions":[{"action":"mouse_move","x":100,"y":200},
                     //  {"action":"sleep","ms":150},{"action":"mouse_click"}]}
-                    val body = HashMap<String, String>()
-                    session.parseBody(body)
-                    val req = JSONObject(body["postData"] ?: "{}")
+                    val req = readJsonBody(session)
                     val actions = req.optJSONArray("actions") ?: org.json.JSONArray()
                     val results = org.json.JSONArray()
                     for (i in 0 until actions.length()) {
@@ -305,9 +303,7 @@ class CommandServer(private val token: String, private val context: android.cont
                     json(200, JSONObject().put("ok", true).put("results", results))
                 }
                 session.method == Method.POST && session.uri == "/command" -> {
-                    val body = HashMap<String, String>()
-                    session.parseBody(body)
-                    val req = JSONObject(body["postData"] ?: "{}")
+                    val req = readJsonBody(session)
                     val result = runCommand(req)
                     json(200, result)
                 }
@@ -316,6 +312,28 @@ class CommandServer(private val token: String, private val context: android.cont
         } catch (e: Exception) {
             Log.e("Bridge", "serve failed", e)
             json(500, JSONObject().put("ok", false).put("error", e.message ?: "error"))
+        }
+    }
+
+    /** Read a JSON POST body as raw bytes and decode UTF-8 explicitly.
+     *  NanoHTTPD's parseBody decodes postData with the wrong charset, so
+     *  multi-byte text (e.g. Thai) arrives as one U+FFFD per byte and
+     *  tap_text can never match it. Callers must not call parseBody
+     *  first, it would consume the stream. */
+    private fun readJsonBody(session: IHTTPSession): JSONObject {
+        return try {
+            val len = session.headers["content-length"]?.toIntOrNull() ?: 0
+            val buf = ByteArray(len)
+            var off = 0
+            val input = session.inputStream
+            while (off < len) {
+                val r = input.read(buf, off, len - off)
+                if (r < 0) break
+                off += r
+            }
+            JSONObject(String(buf, 0, off, Charsets.UTF_8))
+        } catch (_: Exception) {
+            JSONObject()
         }
     }
 
