@@ -99,7 +99,7 @@ class FloatingChatService : Service() {
         tts = TextToSpeech(this) { st ->
             if (st == TextToSpeech.SUCCESS) tts?.language = Locale("th", "TH")
         }
-        startForeground(2, buildNotification())
+        startForeground(3, buildNotification())
         handler.post(poller)
         startWakeWord()
     }
@@ -278,18 +278,26 @@ class FloatingChatService : Service() {
             .setOngoing(true)
             .addAction(
                 Notification.Action.Builder(
-                    null, if (voiceOn) "🔇 ปิดเสียง" else "🔊 เปิดเสียง", togglePending
+                    android.graphics.drawable.Icon.createWithResource(
+                        this, android.R.drawable.ic_btn_speak_now
+                    ),
+                    if (voiceOn) "🔇 ปิดเสียง" else "🔊 เปิดเสียง", togglePending
                 ).build()
             )
             .addAction(
-                Notification.Action.Builder(null, "หยุด", stopPending).build()
+                Notification.Action.Builder(
+                    android.graphics.drawable.Icon.createWithResource(
+                        this, android.R.drawable.ic_delete
+                    ),
+                    "หยุด", stopPending
+                ).build()
             )
             .build()
     }
 
     private fun updateNotification() {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(2, buildNotification())
+        nm.notify(3, buildNotification())
     }
 
     // ---- bridge server (same phone) ----
