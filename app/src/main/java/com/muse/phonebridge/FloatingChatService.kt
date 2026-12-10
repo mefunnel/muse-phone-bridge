@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -23,7 +24,6 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
@@ -32,17 +32,23 @@ import java.net.URL
 import java.util.Locale
 
 /**
- * v0.6.0: floating chat bubble — talk to Muse without opening the Muse
- * app. Tap the bubble to open a small chat panel: type a message, or
- * tap the mic and speak (Thai speech recognition, on-device Google
- * service). Replies are read aloud when voice mode is on.
+ * v0.6.1: floating chat, Siri-style. A small round orb (drag it
+ * anywhere, long-press it to remove it). Tap it and a compact sheet
+ * opens at the bottom and starts listening right away — voice first,
+ * like Siri. Speak, and the reply is shown and spoken back. Type in
+ * the field when speaking is not convenient. The speaker button
+ * turns voice replies on/off.
  *
- * How it works: the panel sends messages to the bridge server on this
+ * How it works: the sheet sends messages to the bridge server on this
  * phone (POST /chat_send) and polls it for Muse's reply
  * (GET /chat_reply). Muse's cloud side checks the inbox every few
  * minutes and writes its reply back, so answers arrive with a short
  * delay instead of instantly. The same exchange also lands in the
  * main chat, so nothing is lost.
+ *
+ * The overlay views are static: if the system restarts this service,
+ * the new instance removes the old overlay instead of adding a
+ * second orb on top of it (v0.6.0 showed two bubbles).
  */
 class FloatingChatService : Service() {
 
@@ -52,20 +58,27 @@ class FloatingChatService : Service() {
 
         @Volatile
         var bubbleShown = false
+
+        /** Voice replies spoken aloud (speaker button toggles). */
+        @Volatile
+        var voiceOn = true
+
+        private var bubbleView: View? = null
+        private var bubbleParams: WindowManager.LayoutParams? = null
+        private var panelView: View? = null
+        private var panelParams: WindowManager.LayoutParams? = null
     }
 
     private lateinit var wm: WindowManager
-    private var bubble: View? = null
-    private var panel: View? = null
-    private var bubbleParams: WindowManager.LayoutParams? = null
-    private var panelParams: WindowManager.LayoutParams? = null
-    private var msgLayout: LinearLayout? = null
-    private var msgScroll: ScrollView? = null
+    private var exchangeText: TextView? = null
+    private var statusText: TextView? = null
     private var input: EditText? = null
+    private var micBtn: Button? = null
     private var tts: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
-    private var voiceOn = true
+    private var listening = false
     private var lastReplyId = -1L
+    private var lastUserText = ""
     private val handler = Handler(Looper.getMainLooper())
 
     private val poller = object : Runnable {
@@ -87,13 +100,16 @@ class FloatingChatService : Service() {
         )
         val notification = Notification.Builder(this, "chat")
             .setContentTitle("Muse floating chat")
-            .setContentText("Tap the bubble to talk to Muse.")
+            .setContentText("Tap the orb to talk to Muse.")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .build()
         startForeground(2, notification)
         tts = TextToSpeech(this) { st ->
             if (st == TextToSpeech.SUCCESS) tts?.language = Locale("th", "TH")
         }
+        // Remove any overlay left by a previous instance of this service,
+        // so a restart never leaves two orbs on screen.
+        removeOverlays()
         showBubble()
         handler.post(poller)
     }
@@ -102,12 +118,23 @@ class FloatingChatService : Service() {
         handler.removeCallbacks(poller)
         try { recognizer?.destroy() } catch (_: Exception) {}
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
-        hidePanel()
-        bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        bubble = null
-        bubbleShown = false
+        removeOverlays()
         running = false
         super.onDestroy()
+    }
+
+    private fun removeOverlays() {
+        panelView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        panelView = null
+        panelParams = null
+        exchangeText = null
+        statusText = null
+        input = null
+        micBtn = null
+        bubbleView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        bubbleView = null
+        bubbleParams = null
+        bubbleShown = false
     }
 
     // ---- bridge server address (same phone) ----
@@ -160,7 +187,8 @@ class FloatingChatService : Service() {
             lastReplyId = id
             val text = reply.optString("text", "")
             handler.post {
-                addMessage("Muse: $text")
+                setStatus("พร้อม")
+                showExchange(lastUserText, text)
                 if (voiceOn) speak(text)
             }
         }.start()
@@ -173,15 +201,15 @@ class FloatingChatService : Service() {
         }
     }
 
-    // ---- bubble ----
+    // ---- orb ----
     private fun showBubble() {
-        if (bubble != null) return
+        if (bubbleView != null) return
         if (!android.provider.Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "ต้องอนุญาตวาดทับแอปก่อน (ปุ่ม 3 ในแอป)", Toast.LENGTH_LONG).show()
             stopSelf()
             return
         }
-        val size = 140
+        val size = 110
         val params = WindowManager.LayoutParams(
             size, size,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -192,23 +220,29 @@ class FloatingChatService : Service() {
             x = 40
             y = 500
         }
+        val orbBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#0E7490"))
+        }
         val view = TextView(this).apply {
-            text = "💬"
-            textSize = 44f
+            text = "🎤"
+            textSize = 38f
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#0E7490"))
+            background = orbBg
         }
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
         var moved = false
+        var downAt = 0L
         view.setOnTouchListener { _, ev ->
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.rawX; downY = ev.rawY
                     startX = params.x; startY = params.y
                     moved = false
+                    downAt = System.currentTimeMillis()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -221,7 +255,11 @@ class FloatingChatService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) showPanel()
+                    if (!moved) {
+                        // Long-press the orb to remove it completely.
+                        if (System.currentTimeMillis() - downAt > 600) stopSelf()
+                        else showPanel()
+                    }
                     true
                 }
                 else -> false
@@ -229,106 +267,135 @@ class FloatingChatService : Service() {
         }
         try {
             wm.addView(view, params)
-            bubble = view
+            bubbleView = view
             bubbleParams = params
             bubbleShown = true
         } catch (e: Exception) {
-            Toast.makeText(this, "เปิดหน้าต่างลอยไม่ได้: $e", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "เปิดลูกโป่งลอยไม่ได้: $e", Toast.LENGTH_LONG).show()
             stopSelf()
         }
     }
 
-    // ---- chat panel ----
+    private fun hideBubble() {
+        bubbleView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        bubbleView = null
+        bubbleParams = null
+        bubbleShown = false
+    }
+
+    // ---- compact voice-first sheet ----
     private fun showPanel() {
-        if (panel != null) return
+        if (panelView != null) return
+        hideBubble()
         val params = WindowManager.LayoutParams(
-            660, 1000,
+            660, 480,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = 80
+            y = 40
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+        }
+        val sheetBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#FFFFFF"))
+            cornerRadius = 48f
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#F1F5F9"))
-            setPadding(16, 16, 16, 16)
+            background = sheetBg
+            setPadding(24, 16, 24, 16)
         }
-        // Title row: voice toggle, collapse, close.
+        // Title row: Muse, voice toggle, close.
         val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val title = TextView(this).apply {
-            text = "คุยกับ Muse"
-            textSize = 18f
+            text = "Muse"
+            textSize = 17f
             setTextColor(Color.BLACK)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val voiceBtn = Button(this).apply { text = if (voiceOn) "เสียง: เปิด" else "เสียง: ปิด" }
+        val voiceBtn = Button(this).apply { text = if (voiceOn) "🔊" else "🔇" }
         voiceBtn.setOnClickListener {
             voiceOn = !voiceOn
-            voiceBtn.text = if (voiceOn) "เสียง: เปิด" else "เสียง: ปิด"
+            voiceBtn.text = if (voiceOn) "🔊" else "🔇"
             if (!voiceOn) tts?.stop()
         }
-        val collapseBtn = Button(this).apply { text = "—" }
-        collapseBtn.setOnClickListener { hidePanel() }
         val closeBtn = Button(this).apply { text = "✕" }
-        closeBtn.setOnClickListener { stopSelf() }
+        closeBtn.setOnClickListener { hidePanel() }
         titleRow.addView(title)
         titleRow.addView(voiceBtn)
-        titleRow.addView(collapseBtn)
         titleRow.addView(closeBtn)
         root.addView(titleRow)
 
-        // Messages.
-        msgLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        msgScroll = ScrollView(this).apply {
+        // Status line.
+        statusText = TextView(this).apply {
+            text = "พร้อม"
+            textSize = 14f
+            setTextColor(Color.parseColor("#64748B"))
+        }
+        root.addView(statusText)
+
+        // Last exchange only (keeps the sheet small).
+        exchangeText = TextView(this).apply {
+            text = "แตะไมค์แล้วพูดได้เลย"
+            textSize = 16f
+            setTextColor(Color.BLACK)
+            maxLines = 4
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-            )
-            addView(msgLayout)
+            ).apply { topMargin = 8; bottomMargin = 8 }
         }
-        root.addView(msgScroll)
-        addMessage("พิมพ์หรือพูดได้เลย — คำตอบจะขึ้นที่นี่ (อาจช้าเล็กน้อย)")
+        root.addView(exchangeText)
 
-        // Input row: text field, mic, send.
+        // Bottom row: mic, text field, send.
         val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        micBtn = Button(this).apply { text = "🎤" }
+        micBtn?.setOnClickListener {
+            if (listening) stopListening() else startListening()
+        }
         input = EditText(this).apply {
-            hint = "พิมพ์ข้อความ…"
+            hint = "พิมพ์…"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val micBtn = Button(this).apply { text = "🎤" }
-        micBtn.setOnClickListener { startListening() }
         val sendBtn = Button(this).apply { text = "ส่ง" }
         sendBtn.setOnClickListener { sendTyped() }
-        inputRow.addView(input)
         inputRow.addView(micBtn)
+        inputRow.addView(input)
         inputRow.addView(sendBtn)
         root.addView(inputRow)
 
         try {
             wm.addView(root, params)
-            panel = root
+            panelView = root
             panelParams = params
         } catch (e: Exception) {
-            Toast.makeText(this, "เปิดกล่องแชทไม่ได้: $e", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "เปิดแผงแชทไม่ได้: $e", Toast.LENGTH_LONG).show()
+            showBubble()
+            return
         }
+        // Voice first: start listening as soon as the sheet opens.
+        startListening()
     }
 
     private fun hidePanel() {
-        panel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        panel = null
+        stopListening()
+        panelView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        panelView = null
         panelParams = null
+        exchangeText = null
+        statusText = null
+        input = null
+        micBtn = null
+        showBubble()
     }
 
-    private fun addMessage(text: String) {
-        val tv = TextView(this).apply {
-            this.text = text
-            textSize = 16f
-            setTextColor(Color.BLACK)
-            setPadding(4, 6, 4, 6)
-        }
-        msgLayout?.addView(tv)
-        msgScroll?.post { msgScroll?.fullScroll(View.FOCUS_DOWN) }
+    private fun setStatus(text: String) {
+        statusText?.text = text
+    }
+
+    private fun showExchange(userText: String, replyText: String) {
+        exchangeText?.text = if (userText.isBlank()) replyText
+            else "คุณ: $userText\nMuse: $replyText"
     }
 
     private fun sendTyped() {
@@ -339,11 +406,15 @@ class FloatingChatService : Service() {
     }
 
     private fun sendMessage(text: String) {
-        addMessage("คุณ: $text")
+        lastUserText = text
+        setStatus("กำลังรอคำตอบ…")
+        showExchange(text, "")
+        exchangeText?.text = "คุณ: $text"
         Thread {
             val id = postChatSend(text)
             if (id < 0) {
                 handler.post {
+                    setStatus("ส่งไม่ได้ — เซิร์ฟเวอร์บริดจ์ไม่ทำงาน")
                     Toast.makeText(this, "ส่งไม่ได้ — เซิร์ฟเวอร์บริดจ์ไม่ทำงาน", Toast.LENGTH_LONG).show()
                 }
             }
@@ -356,27 +427,37 @@ class FloatingChatService : Service() {
                 this, android.Manifest.permission.RECORD_AUDIO
             ) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
-            Toast.makeText(this, "ต้องอนุญาตไมโครโฟนก่อน (ปุ่ม 10 ในแอป)", Toast.LENGTH_LONG).show()
+            setStatus("ต้องอนุญาตไมโครโฟนก่อน (ปุ่ม 10 ในแอป)")
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            Toast.makeText(this, "เครื่องนี้ใช้การรู้จำเสียงไม่ได้", Toast.LENGTH_LONG).show()
+            setStatus("เครื่องนี้ใช้การรู้จำเสียงไม่ได้")
             return
         }
         try { recognizer?.destroy() } catch (_: Exception) {}
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
             setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    listening = true
+                    micBtn?.text = "⏹"
+                    setStatus("กำลังฟัง…")
+                }
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
+                override fun onEndOfSpeech() {
+                    listening = false
+                    micBtn?.text = "🎤"
+                    setStatus("กำลังรอคำตอบ…")
+                }
                 override fun onError(error: Int) {
-                    handler.post {
-                        Toast.makeText(this@FloatingChatService, "ฟังไม่ชัด ลองพูดใหม่อีกครั้ง", Toast.LENGTH_SHORT).show()
-                    }
+                    listening = false
+                    micBtn?.text = "🎤"
+                    setStatus("ฟังไม่ชัด แตะไมค์พูดใหม่อีกครั้ง")
                 }
                 override fun onResults(results: Bundle?) {
+                    listening = false
+                    micBtn?.text = "🎤"
                     val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     if (heard.isNotBlank()) sendMessage(heard)
                 }
@@ -388,7 +469,13 @@ class FloatingChatService : Service() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "th-TH")
             }
             startListening(intent)
-            Toast.makeText(this@FloatingChatService, "กำลังฟัง… พูดได้เลย", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun stopListening() {
+        if (!listening) return
+        try { recognizer?.stopListening() } catch (_: Exception) {}
+        listening = false
+        micBtn?.text = "🎤"
     }
 }

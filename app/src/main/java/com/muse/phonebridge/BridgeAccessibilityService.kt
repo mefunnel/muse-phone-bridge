@@ -477,23 +477,33 @@ class BridgeAccessibilityService : AccessibilityService() {
     /** Scroll via the node's own scroll action (ACTION_SCROLL_FORWARD /
      *  BACKWARD). The HiOS Settings app ignores dispatchGesture swipes
      *  (list does not move, brightness slider does not drag), so this
-     *  node-based scroll is the way to move inside Settings. */
+     *  node-based scroll is the way to move inside Settings.
+     *  v0.6.1: try EVERY scrollable node, biggest first — the first one
+     *  in a depth-first walk is a small inner container that cannot
+     *  scroll, while the main list is the biggest scrollable. */
     fun scroll(direction: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val node = findScrollable(root) ?: return false
+        val nodes = mutableListOf<AccessibilityNodeInfo>()
+        collectScrollable(root, nodes)
         val action = if (direction == "backward") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
             else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-        return node.performAction(action)
+        nodes.sortByDescending { node ->
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            r.width() * r.height()
+        }
+        for (node in nodes) {
+            if (node.performAction(action)) return true
+        }
+        return false
     }
 
-    private fun findScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-        if (node == null) return null
-        if (node.isScrollable) return node
+    private fun collectScrollable(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>) {
+        if (node == null) return
+        if (node.isScrollable) out.add(node)
         for (i in 0 until node.childCount) {
-            val found = findScrollable(node.getChild(i))
-            if (found != null) return found
+            collectScrollable(node.getChild(i), out)
         }
-        return null
     }
 
     /** Long press: a zero-distance swipe held for 700ms. */
