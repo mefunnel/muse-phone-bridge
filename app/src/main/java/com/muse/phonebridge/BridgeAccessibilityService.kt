@@ -72,10 +72,30 @@ class BridgeAccessibilityService : AccessibilityService() {
 
     fun typeText(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        // 1) focused input first, 2) first editable node in the tree.
+        // GenV's prompt field does not always report FOCUS_INPUT, so
+        // fall back to scanning for an editable node.
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null && focused.isEditable) {
+            val args = Bundle()
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            if (focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
+        }
+        val editable = findEditable(root) ?: return false
+        editable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = Bundle()
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    private fun findEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isEditable) return node
+        for (i in 0 until node.childCount) {
+            val found = findEditable(node.getChild(i))
+            if (found != null) return found
+        }
+        return null
     }
 
     fun tapXY(x: Float, y: Float): Boolean {
@@ -113,10 +133,14 @@ class BridgeAccessibilityService : AccessibilityService() {
         val text = node.text?.toString().orEmpty()
         val desc = node.contentDescription?.toString().orEmpty()
         val label = text.ifEmpty { desc }
-        if (label.isNotBlank()) {
-            out.append("  ".repeat(depth)).append(label)
+        // Show editable nodes even when empty, with their screen bounds,
+        // so Muse can tap them by coordinates.
+        if (label.isNotBlank() || node.isEditable) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            out.append("  ".repeat(depth)).append(label.ifEmpty { "<empty>" })
             if (node.isClickable) out.append(" [tap]")
-            if (node.isEditable) out.append(" [edit]")
+            if (node.isEditable) out.append(" [edit ${rect.centerX()},${rect.centerY()} ${rect.width()}x${rect.height()}]")
             out.append("\n")
         }
         for (i in 0 until node.childCount) {
