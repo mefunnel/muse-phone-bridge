@@ -85,7 +85,12 @@ class BridgeAccessibilityService : AccessibilityService() {
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                     PixelFormat.TRANSLUCENT
-                ).apply { x = cursorX - size / 2; y = cursorY - size / 2 }
+                ).apply {
+                    // x/y must be absolute screen coords, not center offsets,
+                    // otherwise the visible cursor lands far from the real tap.
+                    gravity = android.view.Gravity.TOP or android.view.Gravity.START
+                    x = cursorX - size / 2; y = cursorY - size / 2
+                }
                 val view = CursorView(this)
                 wm.addView(view, params)
                 cursorView = view; cursorParams = params
@@ -99,13 +104,13 @@ class BridgeAccessibilityService : AccessibilityService() {
         val view = cursorView ?: return false
         val params = cursorParams ?: return false
         // Glide smoothly instead of teleporting: step toward the target
-        // every 30ms so the user can follow the cursor.
+        // every 15ms so the user can follow the cursor (150ms total).
         val fromX = cursorX; val fromY = cursorY
-        val steps = 12
+        val steps = 10
         for (i in 1..steps) {
             val sx = fromX + (x - fromX) * i / steps
             val sy = fromY + (y - fromY) * i / steps
-            val delay = i * 30L
+            val delay = i * 15L
             mainHandler.postDelayed({
                 cursorX = sx; cursorY = sy
                 params.x = sx - 24

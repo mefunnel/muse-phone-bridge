@@ -42,11 +42,26 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
                 session.method == Method.GET && session.uri == "/screenshot" -> {
                     val bmp = ScreenCaptureService.lastBitmap
                         ?: return json(503, JSONObject().put("ok", false).put("error", "no frame yet: allow screen capture in the app first"))
+                    // Fast mode for live control: ?scale=0.5&format=jpg
+                    // returns a small JPEG (~40KB) instead of a full PNG
+                    // (~500KB), so Muse sees the screen much sooner.
+                    val scale = session.parameters["scale"]?.firstOrNull()?.toFloatOrNull() ?: 1f
+                    val format = session.parameters["format"]?.firstOrNull() ?: "png"
+                    val shot = if (scale in 0.1f..0.99f) {
+                        android.graphics.Bitmap.createScaledBitmap(
+                            bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true
+                        )
+                    } else bmp
                     val out = java.io.ByteArrayOutputStream()
-                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                    if (format == "jpg") {
+                        shot.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+                    } else {
+                        shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                    }
                     val bytes = out.toByteArray()
+                    if (shot != bmp) shot.recycle()
                     newFixedLengthResponse(
-                        Response.Status.OK, "image/png",
+                        Response.Status.OK, if (format == "jpg") "image/jpeg" else "image/png",
                         java.io.ByteArrayInputStream(bytes), bytes.size.toLong()
                     )
                 }
@@ -56,6 +71,20 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
                         put("ok", svc != null)
                         put("ui", svc?.dumpUi() ?: "")
                     })
+                }
+                session.method == Method.POST && session.uri == "/batch" -> {
+                    // Run several actions in one HTTP round trip, e.g.
+                    // {"actions":[{"action":"mouse_move","x":100,"y":200},
+                    //  {"action":"sleep","ms":150},{"action":"mouse_click"}]}
+                    val body = HashMap<String, String>()
+                    session.parseBody(body)
+                    val req = JSONObject(body["postData"] ?: "{}")
+                    val actions = req.optJSONArray("actions") ?: org.json.JSONArray()
+                    val results = org.json.JSONArray()
+                    for (i in 0 until actions.length()) {
+                        results.put(runCommand(actions.getJSONObject(i)))
+                    }
+                    json(200, JSONObject().put("ok", true).put("results", results))
                 }
                 session.method == Method.POST && session.uri == "/command" -> {
                     val body = HashMap<String, String>()
@@ -91,6 +120,7 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
             "mouse_move" -> svc.moveMouse(req.optInt("x", 360), req.optInt("y", 800))
             "mouse_click" -> svc.clickMouse()
             "mouse_hide" -> svc.hideMouse()
+            "sleep" -> { Thread.sleep(req.optInt("ms", 200).toLong()); true }
             "ui" -> true
             else -> return JSONObject().put("ok", false).put("error", "unknown action: $action")
         }
