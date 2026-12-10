@@ -76,6 +76,9 @@ class BridgeAccessibilityService : AccessibilityService() {
     fun showMouse(): Boolean {
         if (cursorView != null) return true
         if (!Settings.canDrawOverlays(this)) { mouseError = "overlay permission not granted"; return false }
+        // Wait briefly for the view to exist so a move/click in the same
+        // batch right after show does not run before the cursor exists.
+        val ready = java.util.concurrent.CountDownLatch(1)
         mainHandler.post {
             try {
                 val wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -96,8 +99,10 @@ class BridgeAccessibilityService : AccessibilityService() {
                 cursorView = view; cursorParams = params
                 mouseError = null
             } catch (e: Exception) { mouseError = e.toString() }
+            ready.countDown()
         }
-        return true
+        ready.await(1, java.util.concurrent.TimeUnit.SECONDS)
+        return cursorView != null
     }
 
     fun moveMouse(x: Int, y: Int): Boolean {
