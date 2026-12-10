@@ -36,6 +36,17 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
                         put("mouse_error", svc?.mouseError ?: JSONObject.NULL)
                     })
                 }
+                session.method == Method.GET && session.uri == "/screenshot" -> {
+                    val bmp = ScreenCaptureService.lastBitmap
+                        ?: return json(503, JSONObject().put("ok", false).put("error", "no frame yet: allow screen capture in the app first"))
+                    val out = java.io.ByteArrayOutputStream()
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                    val bytes = out.toByteArray()
+                    newFixedLengthResponse(
+                        Response.Status.OK, "image/png",
+                        java.io.ByteArrayInputStream(bytes), bytes.size.toLong()
+                    )
+                }
                 session.method == Method.GET && session.uri == "/ui" -> {
                     val svc = BridgeAccessibilityService.instance
                     json(200, JSONObject().apply {

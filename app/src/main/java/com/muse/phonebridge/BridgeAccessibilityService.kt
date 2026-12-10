@@ -96,16 +96,26 @@ class BridgeAccessibilityService : AccessibilityService() {
     }
 
     fun moveMouse(x: Int, y: Int): Boolean {
-        cursorX = x; cursorY = y
         val view = cursorView ?: return false
         val params = cursorParams ?: return false
-        params.x = x - 24
-        params.y = y - 24
-        mainHandler.post {
-            try {
-                (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(view, params)
-            } catch (e: Exception) { mouseError = e.toString() }
+        // Glide smoothly instead of teleporting: step toward the target
+        // every 30ms so the user can follow the cursor.
+        val fromX = cursorX; val fromY = cursorY
+        val steps = 12
+        for (i in 1..steps) {
+            val sx = fromX + (x - fromX) * i / steps
+            val sy = fromY + (y - fromY) * i / steps
+            val delay = i * 30L
+            mainHandler.postDelayed({
+                cursorX = sx; cursorY = sy
+                params.x = sx - 24
+                params.y = sy - 24
+                try {
+                    (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(view, params)
+                } catch (e: Exception) { mouseError = e.toString() }
+            }, delay)
         }
+        cursorX = x; cursorY = y
         return true
     }
 
@@ -233,15 +243,18 @@ class BridgeAccessibilityService : AccessibilityService() {
         val text = node.text?.toString().orEmpty()
         val desc = node.contentDescription?.toString().orEmpty()
         val label = text.ifEmpty { desc }
-        // Show editable nodes even when empty, with their screen bounds,
-        // so Muse can tap them by coordinates.
-        if (label.isNotBlank() || node.isEditable) {
+        // Show every tappable/editable/checkable node even when it has no
+        // text (e.g. GenV's policy checkbox), with class, bounds and state,
+        // so Muse knows exactly what can be pressed and where.
+        if (label.isNotBlank() || node.isEditable || node.isClickable || node.isCheckable) {
             val rect = Rect()
             node.getBoundsInScreen(rect)
-            out.append("  ".repeat(depth)).append(label.ifEmpty { "<empty>" })
-            out.append(" @${rect.centerX()},${rect.centerY()}")
+            val cls = node.className?.toString()?.substringAfterLast('.') ?: ""
+            out.append("  ".repeat(depth)).append(label.ifEmpty { "<$cls>" })
+            out.append(" @${rect.centerX()},${rect.centerY()} ${rect.width()}x${rect.height()}")
             if (node.isClickable) out.append(" [tap]")
             if (node.isEditable) out.append(" [edit]")
+            if (node.isCheckable) out.append(if (node.isChecked) " [checked]" else " [unchecked]")
             out.append("\n")
         }
         for (i in 0 until node.childCount) {

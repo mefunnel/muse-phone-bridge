@@ -1,7 +1,9 @@
 package com.muse.phonebridge
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Bundle
@@ -36,6 +38,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.accessibilityButton).setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
+        findViewById<Button>(R.id.captureButton).setOnClickListener {
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            startActivityForResult(manager.createScreenCaptureIntent(), 1001)
+        }
         findViewById<Button>(R.id.overlayButton).setOnClickListener {
             startActivity(Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -54,6 +60,19 @@ class MainActivity : AppCompatActivity() {
             server = null
             stopService(Intent(this, BridgeForegroundService::class.java))
             refreshStatus()
+        }
+        refreshStatus()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 1001 && resultCode == Activity.RESULT_OK && data != null) {
+            val intent = Intent(this, ScreenCaptureService::class.java).apply {
+                putExtra("resultCode", resultCode)
+                putExtra("resultData", data)
+            }
+            startForegroundService(intent)
         }
         refreshStatus()
     }
