@@ -33,6 +33,7 @@ class CommandServer(private val token: String) : NanoHTTPD(8080) {
                         put("mouse_shown", svc?.mouseShown ?: false)
                         put("mouse_x", svc?.cursorX ?: 0)
                         put("mouse_y", svc?.cursorY ?: 0)
+                        put("mouse_error", svc?.mouseError ?: JSONObject.NULL)
                     })
                 }
                 session.method == Method.GET && session.uri == "/ui" -> {

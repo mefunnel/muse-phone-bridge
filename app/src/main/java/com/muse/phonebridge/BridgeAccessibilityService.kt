@@ -67,46 +67,59 @@ class BridgeAccessibilityService : AccessibilityService() {
         }
     }
 
+    @Volatile var mouseError: String? = null
+        private set
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    // WindowManager view ops must run on the main thread; the HTTP
+    // server runs on its own threads, so post them there.
     fun showMouse(): Boolean {
         if (cursorView != null) return true
-        if (!Settings.canDrawOverlays(this)) return false
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val size = 48
-        val params = WindowManager.LayoutParams(
-            size, size,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply { x = cursorX - size / 2; y = cursorY - size / 2 }
-        val view = CursorView(this)
-        return try {
-            wm.addView(view, params)
-            cursorView = view; cursorParams = params
-            true
-        } catch (_: Exception) { false }
+        if (!Settings.canDrawOverlays(this)) { mouseError = "overlay permission not granted"; return false }
+        mainHandler.post {
+            try {
+                val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                val size = 48
+                val params = WindowManager.LayoutParams(
+                    size, size,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    PixelFormat.TRANSLUCENT
+                ).apply { x = cursorX - size / 2; y = cursorY - size / 2 }
+                val view = CursorView(this)
+                wm.addView(view, params)
+                cursorView = view; cursorParams = params
+                mouseError = null
+            } catch (e: Exception) { mouseError = e.toString() }
+        }
+        return true
     }
 
     fun moveMouse(x: Int, y: Int): Boolean {
         cursorX = x; cursorY = y
         val view = cursorView ?: return false
         val params = cursorParams ?: return false
-        params.x = x - view.width / 2
-        params.y = y - view.height / 2
-        return try {
-            (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(view, params)
-            true
-        } catch (_: Exception) { false }
+        params.x = x - 24
+        params.y = y - 24
+        mainHandler.post {
+            try {
+                (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(view, params)
+            } catch (e: Exception) { mouseError = e.toString() }
+        }
+        return true
     }
 
     fun clickMouse(): Boolean = tapXY(cursorX.toFloat(), cursorY.toFloat())
 
     fun hideMouse(): Boolean {
         val view = cursorView ?: return true
-        return try {
-            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view)
-            cursorView = null; cursorParams = null
-            true
-        } catch (_: Exception) { false }
+        mainHandler.post {
+            try {
+                (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view)
+                cursorView = null; cursorParams = null
+            } catch (e: Exception) { mouseError = e.toString() }
+        }
+        return true
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
