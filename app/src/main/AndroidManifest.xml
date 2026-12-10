@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_SMS" />
+    <!-- Normal permission, auto-granted at install: lets boost free RAM by
+         killing cached background apps. -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <!-- Needed on Android 11+ so getLaunchIntentForPackage can see installed
          apps and Muse can open any app by package name. This is a sideloaded
          personal agent app, never distributed through Google Play. -->
