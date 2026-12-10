@@ -8,7 +8,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="MusePhoneBridge v0.1.0"
+        android:text="MusePhoneBridge v0.1.3"
         android:textSize="22sp"
         android:textStyle="bold" />
 
@@ -32,6 +32,13 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
         android:text="1. Open Accessibility settings" />
+
+    <Button
+        android:id="@+id/overlayButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="3. Allow mouse cursor (draw over apps)" />
 
     <Button
         android:id="@+id/startButton"
