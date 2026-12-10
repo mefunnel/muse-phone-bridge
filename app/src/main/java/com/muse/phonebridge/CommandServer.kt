@@ -104,6 +104,44 @@ class CommandServer(private val token: String, private val context: android.cont
                         }
                     }
                 }
+                session.method == Method.GET && session.uri == "/sms" -> {
+                    // List recent inbox SMS: ?limit=10 (default), max 50.
+                    // Needs READ_SMS granted via button 6 in the app.
+                    val limit = (session.parameters["limit"]?.firstOrNull()?.toIntOrNull() ?: 10).coerceIn(1, 50)
+                    val msgs = readSms(limit)
+                        ?: return json(403, JSONObject().put("ok", false).put("error", "SMS permission not granted: press button 6 in the app"))
+                    val arr = JSONArray()
+                    for (m in msgs) {
+                        arr.put(JSONObject().apply {
+                            put("from", m.from)
+                            put("body", m.body)
+                            put("date", m.date)
+                        })
+                    }
+                    json(200, JSONObject().put("ok", true).put("messages", arr))
+                }
+                session.method == Method.GET && session.uri == "/otp" -> {
+                    // Find OTP codes in recent SMS: ?minutes=5 (default).
+                    // Returns sender, code, date and a short snippet only.
+                    val minutes = (session.parameters["minutes"]?.firstOrNull()?.toIntOrNull() ?: 5).coerceIn(1, 60)
+                    val msgs = readSms(30)
+                        ?: return json(403, JSONObject().put("ok", false).put("error", "SMS permission not granted: press button 6 in the app"))
+                    val since = System.currentTimeMillis() - minutes * 60_000L
+                    val codeRe = Regex("\\b\\d{4,8}\\b")
+                    val arr = JSONArray()
+                    for (m in msgs) {
+                        if (m.date < since) continue
+                        val code = codeRe.findAll(m.body).map { it.value }.firstOrNull() ?: continue
+                        arr.put(JSONObject().apply {
+                            put("from", m.from)
+                            put("code", code)
+                            put("date", m.date)
+                            put("snippet", m.body.take(80))
+                        })
+                        if (arr.length() >= 5) break
+                    }
+                    json(200, JSONObject().put("ok", true).put("codes", arr))
+                }
                 session.method == Method.GET && session.uri == "/screen" -> {
                     // One round trip for a full cycle: ui dump + small JPEG
                     // screenshot (base64) + mouse state, so Muse does not
@@ -193,6 +231,45 @@ class CommandServer(private val token: String, private val context: android.cont
         } catch (e: Exception) {
             Log.e("Bridge", "serve failed", e)
             json(500, JSONObject().put("ok", false).put("error", e.message ?: "error"))
+        }
+    }
+
+    private data class SmsMsg(val from: String, val body: String, val date: Long)
+
+    /** Read recent inbox SMS. Returns null when READ_SMS is not granted. */
+    private fun readSms(limit: Int): List<SmsMsg>? {
+        return try {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    context, android.Manifest.permission.READ_SMS
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) return null
+            val uri = android.provider.Telephony.Sms.Inbox.CONTENT_URI
+            val cursor = context.contentResolver.query(
+                uri,
+                arrayOf(
+                    android.provider.Telephony.Sms.ADDRESS,
+                    android.provider.Telephony.Sms.BODY,
+                    android.provider.Telephony.Sms.DATE
+                ),
+                null, null,
+                "${android.provider.Telephony.Sms.DATE} DESC LIMIT $limit"
+            ) ?: return emptyList()
+            val out = mutableListOf<SmsMsg>()
+            cursor.use {
+                val iFrom = it.getColumnIndex(android.provider.Telephony.Sms.ADDRESS)
+                val iBody = it.getColumnIndex(android.provider.Telephony.Sms.BODY)
+                val iDate = it.getColumnIndex(android.provider.Telephony.Sms.DATE)
+                while (it.moveToNext()) {
+                    out.add(SmsMsg(
+                        it.getString(iFrom) ?: "",
+                        it.getString(iBody) ?: "",
+                        it.getLong(iDate)
+                    ))
+                }
+            }
+            out
+        } catch (e: Exception) {
+            null
         }
     }
 

@@ -59,6 +59,13 @@ class MainActivity : AppCompatActivity() {
             }
             requestPermissions(perms.toTypedArray(), 1002)
         }
+        findViewById<Button>(R.id.smsButton).setOnClickListener {
+            // Let Muse read OTP codes from SMS for signups.
+            requestPermissions(
+                arrayOf(android.Manifest.permission.READ_SMS),
+                1003
+            )
+        }
         findViewById<Button>(R.id.startButton).setOnClickListener {
             if (server == null) {
                 server = CommandServer(token!!, this).apply { start() }
