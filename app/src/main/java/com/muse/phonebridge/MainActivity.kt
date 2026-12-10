@@ -1,0 +1,77 @@
+package com.muse.phonebridge
+
+import android.content.Context
+import android.content.Intent
+import android.net.wifi.WifiManager
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Button
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.util.UUID
+
+class MainActivity : AppCompatActivity() {
+
+    private var server: CommandServer? = null
+    private lateinit var statusText: TextView
+    private lateinit var tokenText: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        statusText = findViewById(R.id.statusText)
+        tokenText = findViewById(R.id.tokenText)
+
+        val prefs = getSharedPreferences("bridge", Context.MODE_PRIVATE)
+        var token = prefs.getString("token", null)
+        if (token == null) {
+            token = UUID.randomUUID().toString()
+            prefs.edit().putString("token", token).apply()
+        }
+        tokenText.text = "Token (give this to Muse, keep it private): $token"
+
+        findViewById<Button>(R.id.accessibilityButton).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        findViewById<Button>(R.id.startButton).setOnClickListener {
+            if (server == null) {
+                server = CommandServer(token!!).apply { start() }
+                startService(Intent(this, BridgeForegroundService::class.java))
+            }
+            refreshStatus()
+        }
+        findViewById<Button>(R.id.stopButton).setOnClickListener {
+            server?.stop()
+            server = null
+            stopService(Intent(this, BridgeForegroundService::class.java))
+            refreshStatus()
+        }
+        refreshStatus()
+    }
+
+    private fun refreshStatus() {
+        val svcOn = BridgeAccessibilityService.instance != null
+        val ips = localIps().joinToString(", ")
+        statusText.text = "Status: server=${if (server != null) "running" else "stopped"} " +
+            "accessibility=${if (svcOn) "on" else "OFF"} ips=$ips :8080"
+    }
+
+    private fun localIps(): List<String> {
+        val out = mutableListOf<String>()
+        try {
+            val en = NetworkInterface.getNetworkInterfaces()
+            while (en.hasMoreElements()) {
+                val intf = en.nextElement()
+                val addrs = intf.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val a = addrs.nextElement()
+                    if (a is Inet4Address && !a.isLoopbackAddress) out.add(a.hostAddress ?: "")
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+}
