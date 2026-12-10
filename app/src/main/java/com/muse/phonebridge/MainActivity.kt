@@ -96,21 +96,6 @@ class MainActivity : AppCompatActivity() {
                 1004
             )
         }
-        findViewById<Button>(R.id.floatingChatButton).setOnClickListener {
-            // v0.6.4: voice assistant (wake word "Jarvis"), no floating
-            // icon, no account/key needed (Vosk, on-device). Button
-            // toggles it on/off. Also asks for the mic.
-            if (FloatingChatService.running) {
-                stopService(Intent(this, FloatingChatService::class.java))
-            } else {
-                requestPermissions(
-                    arrayOf(android.Manifest.permission.RECORD_AUDIO),
-                    1005
-                )
-                startForegroundService(Intent(this, FloatingChatService::class.java))
-            }
-            refreshStatus()
-        }
         refreshStatus()
     }
 
@@ -138,8 +123,7 @@ class MainActivity : AppCompatActivity() {
         val ips = localIps().joinToString(", ")
         statusText.text = "Status: server=${if (serverOn) "running" else "stopped"} " +
             "accessibility=${if (svcOn) "on" else "OFF"} " +
-            "notifications=${if (BridgeNotificationListener.connected) "on" else "off"} " +
-            "chat=${if (FloatingChatService.bubbleShown) "on" else "off"} ips=$ips :8080"
+            "notifications=${if (BridgeNotificationListener.connected) "on" else "off"} ips=$ips :8080"
     }
 
     private fun localIps(): List<String> {

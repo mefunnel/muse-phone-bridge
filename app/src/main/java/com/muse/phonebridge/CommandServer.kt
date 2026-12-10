@@ -9,11 +9,7 @@ import org.json.JSONObject
  * Tiny HTTP server on port 8080.
  * Reach it only over the private Tailscale network (100.x) or the
  * phone's own Wi-Fi LAN address. Every request must carry the token
- * shown in MainActivity as header X-Bridge-Token — except
- * GET /chat_pending (v0.6.7), which is intentionally unauthenticated:
- * it reveals only a pending count + a monotonic sequence number, no
- * message content, so the cloud's lightweight voice hook can poll it
- * without holding the bridge token.
+ * shown in MainActivity as header X-Bridge-Token.
  *
  * POST /command  {"action":"launch|tap_text|type_text|tap_xy|swipe|back|home|ui",
  *                 "package":"com.ainate.ai.video.generate",
@@ -23,52 +19,7 @@ import org.json.JSONObject
  */
 class CommandServer(private val token: String, private val context: android.content.Context) : NanoHTTPD(8080) {
 
-    companion object {
-        /** Floating-chat queues (v0.6.0). The chat bubble on the phone
-         *  sends user messages here (POST /chat_send); Muse's cloud
-         *  side reads them (GET /chat_inbox) and writes its reply
-         *  (POST /chat_reply), which the bubble polls (GET /chat_reply).
-         *  Kept in memory only, never written to files. */
-        data class ChatMsg(val id: Long, val text: String, val time: Long)
-
-        private val chatLock = Any()
-        private val inbox = mutableListOf<ChatMsg>()
-        private var reply: ChatMsg? = null
-        private var seq = 0L
-
-        fun chatInboxAdd(text: String): Long = synchronized(chatLock) {
-            val id = ++seq
-            inbox.add(ChatMsg(id, text, System.currentTimeMillis()))
-            id
-        }
-
-        fun chatInboxPeek(): List<ChatMsg> = synchronized(chatLock) { inbox.toList() }
-
-        fun chatReplySet(text: String, ackUpToId: Long): Long = synchronized(chatLock) {
-            val id = ++seq
-            reply = ChatMsg(id, text, System.currentTimeMillis())
-            inbox.removeAll { it.id <= ackUpToId }
-            id
-        }
-
-        fun chatReplyGet(): ChatMsg? = synchronized(chatLock) { reply }
-
-        fun chatClear() = synchronized(chatLock) {
-            inbox.clear()
-            reply = null
-        }
-    }
-
     override fun serve(session: IHTTPSession): Response {
-        // v0.6.7: unauthenticated pending-count probe (see class doc).
-        if (session.method == Method.GET && session.uri == "/chat_pending") {
-            val msgs = chatInboxPeek()
-            return json(200, JSONObject().apply {
-                put("ok", true)
-                put("pending", msgs.size)
-                put("last_seq", msgs.lastOrNull()?.id ?: 0)
-            })
-        }
         if (session.headers["x-bridge-token"] != token) {
             return json(401, JSONObject().put("ok", false).put("error", "bad token"))
         }
@@ -101,8 +52,6 @@ class CommandServer(private val token: String, private val context: android.cont
                         put("notification_listener_on", BridgeNotificationListener.connected)
                         put("can_write_settings", android.provider.Settings.System.canWrite(context))
                         put("flashlight_on", BridgeAccessibilityService.flashlightOn)
-                        put("floating_chat_shown", FloatingChatService.bubbleShown)
-                        put("chat_pending", chatInboxPeek().size)
                     })
                 }
                 session.method == Method.GET && session.uri == "/apps" -> {
@@ -147,52 +96,6 @@ class CommandServer(private val token: String, private val context: android.cont
                         })
                     }
                     json(200, JSONObject().put("ok", true).put("notifications", arr))
-                }
-                session.method == Method.GET && session.uri == "/chat_inbox" -> {
-                    val arr = JSONArray()
-                    for (m in chatInboxPeek()) {
-                        arr.put(JSONObject().apply {
-                            put("id", m.id)
-                            put("text", m.text)
-                            put("time", m.time)
-                        })
-                    }
-                    json(200, JSONObject().put("ok", true).put("messages", arr))
-                }
-                session.method == Method.POST && session.uri == "/chat_send" -> {
-                    val req = readJsonBody(session)
-                    val text = req.optString("text", "").trim()
-                    if (text.isEmpty()) {
-                        return json(400, JSONObject().put("ok", false).put("error", "empty text"))
-                    }
-                    json(200, JSONObject().put("ok", true).put("id", chatInboxAdd(text)))
-                }
-                session.method == Method.GET && session.uri == "/chat_reply" -> {
-                    val r = chatReplyGet()
-                    val obj = JSONObject().put("ok", true)
-                    if (r != null) {
-                        obj.put("reply", JSONObject().apply {
-                            put("id", r.id)
-                            put("text", r.text)
-                            put("time", r.time)
-                        })
-                    } else {
-                        obj.put("reply", JSONObject.NULL)
-                    }
-                    json(200, obj)
-                }
-                session.method == Method.POST && session.uri == "/chat_reply" -> {
-                    val req = readJsonBody(session)
-                    val text = req.optString("text", "").trim()
-                    if (text.isEmpty()) {
-                        return json(400, JSONObject().put("ok", false).put("error", "empty text"))
-                    }
-                    val id = chatReplySet(text, req.optLong("ack_up_to_id", Long.MAX_VALUE))
-                    json(200, JSONObject().put("ok", true).put("id", id))
-                }
-                session.method == Method.POST && session.uri == "/chat_clear" -> {
-                    chatClear()
-                    json(200, JSONObject().put("ok", true))
                 }
                 session.method == Method.GET && session.uri == "/files" -> {
                     // List files in a shared folder: ?dir=Download (default),
@@ -582,14 +485,6 @@ class CommandServer(private val token: String, private val context: android.cont
             )
             "brightness_set" -> svc.setBrightness(req.optInt("level", 128))
             "flashlight" -> svc.flashlight(req.optBoolean("on", true))
-            "floating_chat" -> {
-                if (req.optBoolean("show", true)) {
-                    context.startForegroundService(android.content.Intent(context, FloatingChatService::class.java))
-                } else {
-                    context.stopService(android.content.Intent(context, FloatingChatService::class.java))
-                }
-                true
-            }
             "sleep" -> { Thread.sleep(req.optInt("ms", 200).toLong()); true }
             "ui" -> true
             else -> return JSONObject().put("ok", false).put("error", "unknown action: $action")
@@ -613,9 +508,6 @@ class CommandServer(private val token: String, private val context: android.cont
             }
             if (action == "flashlight") {
                 put("flashlight_on", BridgeAccessibilityService.flashlightOn)
-            }
-            if (action == "floating_chat") {
-                put("floating_chat_shown", FloatingChatService.bubbleShown)
             }
             put("package", BridgeAccessibilityService.lastEventPackage ?: JSONObject.NULL)
         }
