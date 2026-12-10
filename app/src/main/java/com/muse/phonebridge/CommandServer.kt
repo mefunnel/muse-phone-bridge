@@ -143,6 +143,55 @@ class CommandServer(private val token: String, private val context: android.cont
                     }
                     json(200, JSONObject().put("ok", true).put("codes", arr))
                 }
+                session.method == Method.GET && session.uri == "/stream" -> {
+                    // Live MJPEG stream of the phone screen:
+                    // multipart/x-mixed-replace, one long-lived connection,
+                    // so Muse sees motion without a new HTTP round trip
+                    // per frame. ?seconds=30 (default, max 120),
+                    // ?scale=0.5 (default), ?fps=8 (default, max 15).
+                    val seconds = (session.parameters["seconds"]?.firstOrNull()?.toIntOrNull() ?: 30).coerceIn(1, 120)
+                    val scale = session.parameters["scale"]?.firstOrNull()?.toFloatOrNull() ?: 0.5f
+                    val fps = (session.parameters["fps"]?.firstOrNull()?.toIntOrNull() ?: 8).coerceIn(1, 15)
+                    val intervalMs = 1000L / fps
+                    val pipedIn = java.io.PipedInputStream(512 * 1024)
+                    val pipedOut = java.io.PipedOutputStream(pipedIn)
+                    Thread {
+                        val deadline = System.currentTimeMillis() + seconds * 1000L
+                        try {
+                            while (System.currentTimeMillis() < deadline) {
+                                val bmp = ScreenCaptureService.lastBitmap
+                                if (bmp != null) {
+                                    val shot = if (scale in 0.1f..0.99f) {
+                                        android.graphics.Bitmap.createScaledBitmap(
+                                            bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true
+                                        )
+                                    } else bmp
+                                    val out = java.io.ByteArrayOutputStream()
+                                    shot.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, out)
+                                    if (shot != bmp) shot.recycle()
+                                    val bytes = out.toByteArray()
+                                    val header = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${bytes.size}\r\n\r\n"
+                                    pipedOut.write(header.toByteArray(Charsets.UTF_8))
+                                    pipedOut.write(bytes)
+                                    pipedOut.write("\r\n".toByteArray(Charsets.UTF_8))
+                                    pipedOut.flush()
+                                }
+                                Thread.sleep(intervalMs)
+                            }
+                        } catch (e: Exception) {
+                            // Client disconnected or pipe closed: stop streaming.
+                        } finally {
+                            try { pipedOut.close() } catch (_: Exception) {}
+                        }
+                    }.apply { isDaemon = true; start() }
+                    newChunkedResponse(
+                        Response.Status.OK,
+                        "multipart/x-mixed-replace; boundary=frame",
+                        pipedIn
+                    ).apply {
+                        addHeader("Cache-Control", "no-cache")
+                    }
+                }
                 session.method == Method.GET && session.uri == "/screen" -> {
                     // One round trip for a full cycle: ui dump + small JPEG
                     // screenshot (base64) + mouse state, so Muse does not
