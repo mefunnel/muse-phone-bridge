@@ -315,58 +315,6 @@ class BridgeAccessibilityService : AccessibilityService() {
     fun lockScreen(): Boolean = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
     fun powerDialog(): Boolean = performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
 
-    /** True when the screen is on (interactive). The bridge could not
-     *  tell this before, so a dark screen looked like a frozen one. */
-    fun isScreenOn(): Boolean {
-        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-        return pm.isInteractive
-    }
-
-    /** Wake the screen from sleep: a wake lock that turns the screen on,
-     *  plus bringing this app's MainActivity to the front (it is marked
-     *  show-when-locked / turn-screen-on, so it appears over the lock
-     *  screen). Returns false only if both paths fail. */
-    fun wakeScreen(): Boolean {
-        var ok = false
-        try {
-            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-            @Suppress("DEPRECATION")
-            val wl = pm.newWakeLock(
-                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                    android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "MusePhoneBridge:wake"
-            )
-            wl.acquire(15000)
-            ok = true
-        } catch (_: Exception) {
-        }
-        try {
-            val intent = android.content.Intent(this, MainActivity::class.java)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
-                    android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            startActivity(intent)
-            ok = true
-        } catch (_: Exception) {
-        }
-        return ok
-    }
-
-    /** Ask the system to dismiss the keyguard. On a securely locked
-     *  phone this shows the PIN/password prompt instead of unlocking
-     *  outright — Android has no API to bypass a secure lock, so the
-     *  PIN itself must still be tapped on the pad once it appears.
-     *  Needs this app's MainActivity resumed in front. */
-    fun dismissKeyguard(): Boolean {
-        val activity = MainActivity.current ?: return false
-        return try {
-            val km = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
-            km.requestDismissKeyguard(activity, null)
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     // Clipboard (no permission needed). Reading only works while this app
     // is in the foreground: Android 10+ blocks background clipboard reads
     // (returns null), even for a foreground service. So clipboardGet first

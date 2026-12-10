@@ -17,27 +17,12 @@ import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
 
-    companion object {
-        /** The resumed activity, if any, so the bridge can ask the
-         *  system to dismiss the keyguard from the lock screen. */
-        @Volatile
-        var current: MainActivity? = null
-            private set
-    }
-
     private var server: CommandServer? = null
     private lateinit var statusText: TextView
     private lateinit var tokenText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Let this activity appear over the lock screen and turn the
-        // screen on when launched, so the bridge can wake the phone
-        // and reach the unlock prompt from the lock screen.
-        if (android.os.Build.VERSION.SDK_INT >= 27) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        }
         setContentView(R.layout.activity_main)
         statusText = findViewById(R.id.statusText)
         tokenText = findViewById(R.id.tokenText)
@@ -95,17 +80,6 @@ class MainActivity : AppCompatActivity() {
             refreshStatus()
         }
         refreshStatus()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        current = this
-        refreshStatus()
-    }
-
-    override fun onPause() {
-        if (current == this) current = null
-        super.onPause()
     }
 
     @Deprecated("Deprecated in Java")
