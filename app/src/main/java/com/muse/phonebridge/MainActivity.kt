@@ -8,7 +8,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -97,14 +99,40 @@ class MainActivity : AppCompatActivity() {
             )
         }
         findViewById<Button>(R.id.floatingChatButton).setOnClickListener {
-            // Floating chat bubble: talk to Muse (type or speak)
-            // without opening the Muse app. Also asks for the mic so
-            // voice input works; typing works even without it.
-            requestPermissions(
-                arrayOf(android.Manifest.permission.RECORD_AUDIO),
-                1005
-            )
-            startService(Intent(this, FloatingChatService::class.java))
+            // v0.6.3: voice assistant (wake word "Jarvis"), no floating
+            // icon. Button toggles it on/off. Also asks for the mic.
+            if (FloatingChatService.running) {
+                stopService(Intent(this, FloatingChatService::class.java))
+            } else {
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.RECORD_AUDIO),
+                    1005
+                )
+                startForegroundService(Intent(this, FloatingChatService::class.java))
+            }
+            refreshStatus()
+        }
+        // v0.6.3: Picovoice AccessKey for the "Jarvis" wake word (free
+        // from console.picovoice.ai). Stored on the phone only, never
+        // sent anywhere except Porcupine's key check. Saving it starts
+        // the voice assistant right away if it is not running.
+        val picoKeyInput = findViewById<EditText>(R.id.picoKeyInput)
+        picoKeyInput.setText(prefs.getString("picovoice_key", "") ?: "")
+        findViewById<Button>(R.id.savePicoKeyButton).setOnClickListener {
+            val key = picoKeyInput.text.toString().trim()
+            prefs.edit().putString("picovoice_key", key).apply()
+            if (key.isEmpty()) {
+                Toast.makeText(this, "ลบ AccessKey แล้ว", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "บันทึก AccessKey แล้ว", Toast.LENGTH_SHORT).show()
+                if (!FloatingChatService.running) {
+                    requestPermissions(
+                        arrayOf(android.Manifest.permission.RECORD_AUDIO),
+                        1005
+                    )
+                    startForegroundService(Intent(this, FloatingChatService::class.java))
+                }
+            }
             refreshStatus()
         }
         refreshStatus()

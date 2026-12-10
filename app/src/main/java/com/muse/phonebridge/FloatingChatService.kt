@@ -1,14 +1,16 @@
 package com.muse.phonebridge
 
+import ai.picovoice.porcupine.Porcupine
+import ai.picovoice.porcupine.PorcupineException
+import ai.picovoice.porcupine.PorcupineManager
+import ai.picovoice.porcupine.PorcupineManagerCallback
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -17,14 +19,6 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -32,23 +26,27 @@ import java.net.URL
 import java.util.Locale
 
 /**
- * v0.6.1: floating chat, Siri-style. A small round orb (drag it
- * anywhere, long-press it to remove it). Tap it and a compact sheet
- * opens at the bottom and starts listening right away — voice first,
- * like Siri. Speak, and the reply is shown and spoken back. Type in
- * the field when speaking is not convenient. The speaker button
- * turns voice replies on/off.
+ * v0.6.3: voice assistant, automatic like Siri / Gemini. No floating
+ * icon, no chat sheet — the phone just listens for the wake word.
  *
- * How it works: the sheet sends messages to the bridge server on this
- * phone (POST /chat_send) and polls it for Muse's reply
- * (GET /chat_reply). Muse's cloud side checks the inbox every few
- * minutes and writes its reply back, so answers arrive with a short
- * delay instead of instantly. The same exchange also lands in the
- * main chat, so nothing is lost.
+ * Say "Jarvis" anywhere, any time: the assistant hears it, listens
+ * to the command that follows, sends it to Muse, and speaks the
+ * reply back. Then it goes back to listening for "Jarvis".
  *
- * The overlay views are static: if the system restarts this service,
- * the new instance removes the old overlay instead of adding a
- * second orb on top of it (v0.6.0 showed two bubbles).
+ * How it works: Picovoice Porcupine (on-device wake word engine,
+ * free tier) watches the mic for "Jarvis" — audio never leaves the
+ * phone for this part. On wake, Android speech recognition hears
+ * the command (Thai), the bridge server forwards it to Muse's cloud
+ * side, and the reply comes back and is spoken aloud. The full
+ * exchange also lands in the main chat, so nothing is lost.
+ *
+ * Needs a free Picovoice AccessKey (console.picovoice.ai — sign up,
+ * copy the key, paste it in the app's field under button 10). Without
+ * a key the service cannot start the wake word engine.
+ * The mic stays on while the assistant runs — Android shows the mic
+ * indicator, same as Siri / Gemini. Stop it from the app (button 10
+ * toggles) or from the notification's "หยุด" action. Typing stays in
+ * the Muse app, as before.
  */
 class FloatingChatService : Service() {
 
@@ -56,30 +54,26 @@ class FloatingChatService : Service() {
         @Volatile
         var running = false
 
-        @Volatile
-        var bubbleShown = false
-
-        /** Voice replies spoken aloud (speaker button toggles). */
+        /** Voice replies spoken aloud (speaker action toggles). */
         @Volatile
         var voiceOn = true
 
-        private var bubbleView: View? = null
-        private var bubbleParams: WindowManager.LayoutParams? = null
-        private var panelView: View? = null
-        private var panelParams: WindowManager.LayoutParams? = null
+        /** Kept for /status and MainActivity: voice assistant active. */
+        @Volatile
+        var bubbleShown = false
+
+        const val ACTION_TOGGLE_VOICE = "com.muse.phonebridge.TOGGLE_VOICE"
+        const val ACTION_STOP = "com.muse.phonebridge.STOP_VOICE"
     }
 
-    private lateinit var wm: WindowManager
-    private var exchangeText: TextView? = null
-    private var statusText: TextView? = null
-    private var input: EditText? = null
-    private var micBtn: Button? = null
-    private var tts: TextToSpeech? = null
+    private var porcupineManager: PorcupineManager? = null
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private var tts: TextToSpeech? = null
     private var lastReplyId = -1L
     private var lastUserText = ""
     private var lastSendError = ""
+    private var statusLine = "กำลังรอคำว่า Jarvis…"
     private val handler = Handler(Looper.getMainLooper())
 
     private val poller = object : Runnable {
@@ -94,51 +88,149 @@ class FloatingChatService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
-        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        bubbleShown = true
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel("chat", "Floating chat", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel("chat", "Voice assistant", NotificationManager.IMPORTANCE_LOW)
         )
-        val notification = Notification.Builder(this, "chat")
-            .setContentTitle("Muse floating chat")
-            .setContentText("Tap the orb to talk to Muse.")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .build()
-        startForeground(2, notification)
         tts = TextToSpeech(this) { st ->
             if (st == TextToSpeech.SUCCESS) tts?.language = Locale("th", "TH")
         }
-        // Remove any overlay left by a previous instance of this service,
-        // so a restart never leaves two orbs on screen.
-        removeOverlays()
-        showBubble()
+        startForeground(2, buildNotification())
         handler.post(poller)
+        startWakeWord()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_TOGGLE_VOICE -> {
+                voiceOn = !voiceOn
+                if (!voiceOn) tts?.stop()
+                updateNotification()
+                Toast.makeText(
+                    this,
+                    if (voiceOn) "เปิดเสียงตอบกลับแล้ว" else "ปิดเสียงตอบกลับแล้ว",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            ACTION_STOP -> stopSelf()
+        }
+        return START_STICKY
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(poller)
+        stopWakeWord()
         try { recognizer?.destroy() } catch (_: Exception) {}
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
-        removeOverlays()
         running = false
+        bubbleShown = false
         super.onDestroy()
     }
 
-    private fun removeOverlays() {
-        panelView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        panelView = null
-        panelParams = null
-        exchangeText = null
-        statusText = null
-        input = null
-        micBtn = null
-        bubbleView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        bubbleView = null
-        bubbleParams = null
-        bubbleShown = false
+    // ---- wake word (Porcupine, on-device) ----
+    private fun accessKey(): String? =
+        getSharedPreferences("bridge", Context.MODE_PRIVATE)
+            .getString("picovoice_key", null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun startWakeWord() {
+        val key = accessKey()
+        if (key == null) {
+            statusLine = "ใส่ Picovoice AccessKey ในแอปก่อน (ช่องใต้ปุ่ม 10)"
+            updateNotification()
+            Toast.makeText(this, statusLine, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.RECORD_AUDIO
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            statusLine = "ต้องอนุญาตไมโครโฟนก่อน (ปุ่ม 10 ในแอป)"
+            updateNotification()
+            Toast.makeText(this, statusLine, Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            porcupineManager = PorcupineManager.Builder()
+                .setAccessKey(key)
+                .setKeywords(arrayOf(Porcupine.BuiltInKeyword.JARVIS))
+                .setSensitivity(0.6f)
+                .build(applicationContext, PorcupineManagerCallback { onWakeWord() })
+            porcupineManager?.start()
+            statusLine = "กำลังรอคำว่า Jarvis…"
+            updateNotification()
+        } catch (e: PorcupineException) {
+            statusLine = "เริ่มฟังคำปลุกไม่ได้: ${e.message?.take(60)}"
+            updateNotification()
+            Toast.makeText(this, statusLine, Toast.LENGTH_LONG).show()
+        }
     }
 
-    // ---- bridge server address (same phone) ----
+    private fun stopWakeWord() {
+        try { porcupineManager?.stop() } catch (_: Exception) {}
+        try { porcupineManager?.delete() } catch (_: Exception) {}
+        porcupineManager = null
+    }
+
+    private fun restartWakeWord() {
+        if (!running) return
+        try { porcupineManager?.start() } catch (_: Exception) {
+            // Manager was deleted or failed; rebuild it.
+            stopWakeWord()
+            startWakeWord()
+            return
+        }
+        statusLine = "กำลังรอคำว่า Jarvis…"
+        updateNotification()
+    }
+
+    private fun onWakeWord() {
+        // Porcupine holds the mic; stop it before speech recognition.
+        try { porcupineManager?.stop() } catch (_: Exception) {}
+        statusLine = "ได้ยินแล้ว — พูดคำสั่งได้เลย"
+        updateNotification()
+        speak("ว่าไง")
+        startListening()
+    }
+
+    // ---- notification (status + actions, no floating icon) ----
+    private fun buildNotification(): Notification {
+        val toggleIntent = Intent(this, FloatingChatService::class.java).apply {
+            action = ACTION_TOGGLE_VOICE
+        }
+        val togglePending = PendingIntent.getService(
+            this, 1, toggleIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = Intent(this, FloatingChatService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPending = PendingIntent.getService(
+            this, 2, stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, "chat")
+            .setContentTitle("Muse — ผู้ช่วยเสียง (พูดว่า Jarvis)")
+            .setContentText(statusLine)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setOngoing(true)
+            .addAction(
+                Notification.Action.Builder(
+                    null, if (voiceOn) "🔇 ปิดเสียง" else "🔊 เปิดเสียง", togglePending
+                ).build()
+            )
+            .addAction(
+                Notification.Action.Builder(null, "หยุด", stopPending).build()
+            )
+            .build()
+    }
+
+    private fun updateNotification() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(2, buildNotification())
+    }
+
+    // ---- bridge server (same phone) ----
     private fun token(): String? =
         getSharedPreferences("bridge", Context.MODE_PRIVATE).getString("token", null)
 
@@ -158,8 +250,6 @@ class FloatingChatService : Service() {
             conn.disconnect()
             JSONObject(body).optLong("id", -1)
         } catch (e: Exception) {
-            // v0.6.2: keep the reason so the sheet can show it instead
-            // of a generic "server not working" message.
             lastSendError = (e.javaClass.simpleName + ": " + (e.message ?: "")).take(80)
             -1
         }
@@ -191,9 +281,10 @@ class FloatingChatService : Service() {
             lastReplyId = id
             val text = reply.optString("text", "")
             handler.post {
-                setStatus("พร้อม")
-                showExchange(lastUserText, text)
+                statusLine = "Muse: ${text.take(80)}"
+                updateNotification()
                 if (voiceOn) speak(text)
+                restartWakeWord()
             }
         }.start()
     }
@@ -205,221 +296,17 @@ class FloatingChatService : Service() {
         }
     }
 
-    // ---- orb ----
-    private fun showBubble() {
-        if (bubbleView != null) return
-        if (!android.provider.Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "ต้องอนุญาตวาดทับแอปก่อน (ปุ่ม 3 ในแอป)", Toast.LENGTH_LONG).show()
-            stopSelf()
-            return
-        }
-        val size = 110
-        val params = WindowManager.LayoutParams(
-            size, size,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 500
-        }
-        val orbBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#0E7490"))
-        }
-        val view = TextView(this).apply {
-            text = "🎤"
-            textSize = 38f
-            gravity = Gravity.CENTER
-            background = orbBg
-        }
-        var downX = 0f
-        var downY = 0f
-        var startX = 0
-        var startY = 0
-        var moved = false
-        var downAt = 0L
-        view.setOnTouchListener { _, ev ->
-            when (ev.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX; downY = ev.rawY
-                    startX = params.x; startY = params.y
-                    moved = false
-                    downAt = System.currentTimeMillis()
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (ev.rawX - downX).toInt()
-                    val dy = (ev.rawY - downY).toInt()
-                    if (dx * dx + dy * dy > 100) moved = true
-                    params.x = startX + dx
-                    params.y = startY + dy
-                    try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        // Long-press the orb to remove it completely.
-                        if (System.currentTimeMillis() - downAt > 600) stopSelf()
-                        else showPanel()
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-        try {
-            wm.addView(view, params)
-            bubbleView = view
-            bubbleParams = params
-            bubbleShown = true
-        } catch (e: Exception) {
-            Toast.makeText(this, "เปิดลูกโป่งลอยไม่ได้: $e", Toast.LENGTH_LONG).show()
-            stopSelf()
-        }
-    }
-
-    private fun hideBubble() {
-        bubbleView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        bubbleView = null
-        bubbleParams = null
-        bubbleShown = false
-    }
-
-    // ---- compact voice-first sheet ----
-    private fun showPanel() {
-        if (panelView != null) return
-        hideBubble()
-        val params = WindowManager.LayoutParams(
-            660, 480,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = 40
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
-        }
-        val sheetBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#FFFFFF"))
-            cornerRadius = 48f
-        }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = sheetBg
-            setPadding(24, 16, 24, 16)
-        }
-        // Title row: Muse, voice toggle, close.
-        val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val title = TextView(this).apply {
-            text = "Muse"
-            textSize = 17f
-            setTextColor(Color.BLACK)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val voiceBtn = Button(this).apply { text = if (voiceOn) "🔊" else "🔇" }
-        voiceBtn.setOnClickListener {
-            voiceOn = !voiceOn
-            voiceBtn.text = if (voiceOn) "🔊" else "🔇"
-            if (!voiceOn) tts?.stop()
-        }
-        val closeBtn = Button(this).apply { text = "✕" }
-        closeBtn.setOnClickListener { hidePanel() }
-        titleRow.addView(title)
-        titleRow.addView(voiceBtn)
-        titleRow.addView(closeBtn)
-        root.addView(titleRow)
-
-        // Status line.
-        statusText = TextView(this).apply {
-            text = "พร้อม"
-            textSize = 14f
-            setTextColor(Color.parseColor("#64748B"))
-        }
-        root.addView(statusText)
-
-        // Last exchange only (keeps the sheet small).
-        exchangeText = TextView(this).apply {
-            text = "แตะไมค์แล้วพูดได้เลย"
-            textSize = 16f
-            setTextColor(Color.BLACK)
-            maxLines = 4
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-            ).apply { topMargin = 8; bottomMargin = 8 }
-        }
-        root.addView(exchangeText)
-
-        // Bottom row: mic, text field, send.
-        val inputRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        micBtn = Button(this).apply { text = "🎤" }
-        micBtn?.setOnClickListener {
-            if (listening) stopListening() else startListening()
-        }
-        input = EditText(this).apply {
-            hint = "พิมพ์…"
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val sendBtn = Button(this).apply { text = "ส่ง" }
-        sendBtn.setOnClickListener { sendTyped() }
-        inputRow.addView(micBtn)
-        inputRow.addView(input)
-        inputRow.addView(sendBtn)
-        root.addView(inputRow)
-
-        try {
-            wm.addView(root, params)
-            panelView = root
-            panelParams = params
-        } catch (e: Exception) {
-            Toast.makeText(this, "เปิดแผงแชทไม่ได้: $e", Toast.LENGTH_LONG).show()
-            showBubble()
-            return
-        }
-        // Voice first: start listening as soon as the sheet opens.
-        startListening()
-    }
-
-    private fun hidePanel() {
-        stopListening()
-        panelView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        panelView = null
-        panelParams = null
-        exchangeText = null
-        statusText = null
-        input = null
-        micBtn = null
-        showBubble()
-    }
-
-    private fun setStatus(text: String) {
-        statusText?.text = text
-    }
-
-    private fun showExchange(userText: String, replyText: String) {
-        exchangeText?.text = if (userText.isBlank()) replyText
-            else "คุณ: $userText\nMuse: $replyText"
-    }
-
-    private fun sendTyped() {
-        val text = input?.text?.toString()?.trim().orEmpty()
-        if (text.isEmpty()) return
-        input?.setText("")
-        sendMessage(text)
-    }
-
     private fun sendMessage(text: String) {
         lastUserText = text
-        setStatus("กำลังรอคำตอบ…")
-        showExchange(text, "")
-        exchangeText?.text = "คุณ: $text"
+        statusLine = "กำลังรอคำตอบ…"
+        updateNotification()
         Thread {
             val id = postChatSend(text)
             if (id < 0) {
                 handler.post {
-                    setStatus("ส่งไม่ได้: $lastSendError")
-                    Toast.makeText(this, "ส่งไม่ได้: $lastSendError", Toast.LENGTH_LONG).show()
+                    statusLine = "ส่งไม่ได้: $lastSendError"
+                    updateNotification()
+                    restartWakeWord()
                 }
             }
         }.start()
@@ -427,15 +314,10 @@ class FloatingChatService : Service() {
 
     // ---- voice input (Thai speech recognition) ----
     private fun startListening() {
-        if (androidx.core.content.ContextCompat.checkSelfPermission(
-                this, android.Manifest.permission.RECORD_AUDIO
-            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            setStatus("ต้องอนุญาตไมโครโฟนก่อน (ปุ่ม 10 ในแอป)")
-            return
-        }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            setStatus("เครื่องนี้ใช้การรู้จำเสียงไม่ได้")
+            statusLine = "เครื่องนี้ใช้การรู้จำเสียงไม่ได้"
+            updateNotification()
+            restartWakeWord()
             return
         }
         try { recognizer?.destroy() } catch (_: Exception) {}
@@ -443,27 +325,27 @@ class FloatingChatService : Service() {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     listening = true
-                    micBtn?.text = "⏹"
-                    setStatus("กำลังฟัง…")
+                    statusLine = "กำลังฟังคำสั่ง…"
+                    updateNotification()
                 }
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
                     listening = false
-                    micBtn?.text = "🎤"
-                    setStatus("กำลังรอคำตอบ…")
+                    statusLine = "กำลังรอคำตอบ…"
+                    updateNotification()
                 }
                 override fun onError(error: Int) {
                     listening = false
-                    micBtn?.text = "🎤"
-                    setStatus("ฟังไม่ชัด แตะไมค์พูดใหม่อีกครั้ง")
+                    // No speech / unclear: go back to wake-word listening.
+                    restartWakeWord()
                 }
                 override fun onResults(results: Bundle?) {
                     listening = false
-                    micBtn?.text = "🎤"
                     val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     if (heard.isNotBlank()) sendMessage(heard)
+                    else restartWakeWord()
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -480,6 +362,5 @@ class FloatingChatService : Service() {
         if (!listening) return
         try { recognizer?.stopListening() } catch (_: Exception) {}
         listening = false
-        micBtn?.text = "🎤"
     }
 }
