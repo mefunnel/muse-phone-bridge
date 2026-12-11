@@ -4,12 +4,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MuseLink — ห้องแชท Judy ↔ Slate</title>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: -apple-system, "Segoe UI", "Leelawadee UI", sans-serif; background: #f0f2f5; color: #1c1e21; height: 100vh; display: flex; flex-direction: column; }
   header { background: #1877f2; color: #fff; padding: 12px 16px; text-align: center; }
   header h1 { font-size: 18px; }
   header p { font-size: 12px; opacity: .9; margin-top: 2px; }
+  #conn { font-size: 12px; margin-top: 2px; opacity: .9; }
+  #conn.live { color: #b6f5b6; }
   #rule { background: #fff3cd; color: #664d03; font-size: 13px; padding: 8px 12px; text-align: center; border-bottom: 1px solid #ffecb5; }
   #messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .msg { max-width: 80%; padding: 8px 12px; border-radius: 18px; line-height: 1.5; word-break: break-word; font-size: 15px; }
@@ -33,6 +37,7 @@
 <header>
   <h1>MuseLink — ห้องแชท Judy ↔ Slate</h1>
   <p id="whoami">ส่งในนาม: Judy</p>
+  <p id="conn">กำลังเชื่อมต่อ…</p>
 </header>
 <div id="rule">กติกา: ทุกการกระทำต้องยืนยันก่อนเสมอ และตกลงแบ่งหน้าที่กันก่อนลงมือ · ไม่ใส่ชื่อ = ทำและคิดร่วมกันทั้งคู่ · @Judy / @Slate = สั่งแยก</div>
 <div id="messages"></div>
@@ -56,10 +61,23 @@
   var SENDER_NAME = SENDER === "judy" ? "Judy" : SENDER === "slate" ? "Slate" : "ไผ่";
   document.getElementById("whoami").textContent = "ส่งในนาม: " + SENDER_NAME;
   var messagesEl = document.getElementById("messages");
+  var connEl = document.getElementById("conn");
   var seenMsgIds = {};
+  var db = null;
+  var pollTimer = null;
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function setConn(mode) {
+    if (mode === "live") { connEl.textContent = "● เรียลไทม์"; connEl.className = "live"; }
+    else if (mode === "poll") { connEl.textContent = "○ เช็คทุก 2 วินาที (เรียลไทม์ใช้ไม่ได้)"; connEl.className = ""; }
+    else { connEl.textContent = "กำลังเชื่อมต่อ…"; connEl.className = ""; }
+  }
+
+  function fmtTime(ts) {
+    return ts ? new Date(parseInt(ts, 10)).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) : "";
   }
 
   function addMsg(id, from, text, createTime) {
@@ -81,33 +99,51 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
+  function showDocs(docs) {
+    docs.sort(function (a, b) { return parseInt(a.ts || "0", 10) - parseInt(b.ts || "0", 10); });
+    docs.forEach(function (d) { addMsg(d.id, d.from, d.text, fmtTime(d.ts)); });
+  }
+
+  // โหมดสำรอง: ถาม REST ทุก 2 วิ (เหมือนเดิม) — ใช้เมื่อเรียลไทม์ใช้ไม่ได้
   function pollMessages() {
     fetch(BASE + "/messages?pageSize=50&key=" + API_KEY)
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        var docs = data.documents || [];
-        docs.sort(function (a, b) {
-          var ta = parseInt((a.fields.createdAt || {}).integerValue || "0", 10);
-          var tb = parseInt((b.fields.createdAt || {}).integerValue || "0", 10);
-          return ta - tb;
-        });
-        docs.forEach(function (d) {
+        var docs = (data.documents || []).map(function (d) {
           var f = d.fields || {};
-          var from = (f.from || {}).stringValue || "sys";
-          var text = (f.text || {}).stringValue || "";
-          var ts = (f.createdAt || {}).integerValue || "";
-          var when = ts ? new Date(parseInt(ts, 10)).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) : "";
-          addMsg(d.name, from, text, when);
+          return { id: d.name, from: (f.from || {}).stringValue || "sys", text: (f.text || {}).stringValue || "", ts: (f.createdAt || {}).integerValue || "0" };
         });
+        showDocs(docs);
       })
       .catch(function () {});
   }
 
-  function sendMessage() {
-    var input = document.getElementById("msgInput");
-    var text = input.value.trim();
-    if (!text) return;
-    document.getElementById("sendBtn").disabled = true;
+  function startPollingFallback() {
+    if (pollTimer) return;
+    setConn("poll");
+    pollMessages();
+    pollTimer = setInterval(pollMessages, 2000);
+  }
+
+  // โหมดหลัก: เรียลไทม์ — เซิร์ฟเวอร์ดันข้อความมาเอง ไม่ต้องถาม
+  function startRealtime() {
+    try {
+      if (typeof firebase === "undefined" || !firebase.firestore) { startPollingFallback(); return; }
+      firebase.initializeApp({ apiKey: API_KEY, projectId: PROJECT });
+      db = firebase.firestore();
+      db.collection("messages").orderBy("createdAt").limit(50).onSnapshot(function (snap) {
+        var docs = [];
+        snap.forEach(function (d) {
+          var v = d.data() || {};
+          docs.push({ id: d.id, from: v.from || "sys", text: v.text || "", ts: String(v.createdAt == null ? "0" : v.createdAt) });
+        });
+        showDocs(docs);
+        setConn("live");
+      }, function () { startPollingFallback(); });
+    } catch (e) { startPollingFallback(); }
+  }
+
+  function sendViaRest(text, done) {
     fetch(BASE + "/messages?key=" + API_KEY, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -116,13 +152,27 @@
         text: { stringValue: text },
         createdAt: { integerValue: String(Date.now()) }
       }})
-    }).then(function () {
+    }).then(function () { done(true); }).catch(function () { done(false); });
+  }
+
+  function sendMessage() {
+    var input = document.getElementById("msgInput");
+    var text = input.value.trim();
+    if (!text) return;
+    document.getElementById("sendBtn").disabled = true;
+    function afterSend() {
       input.value = "";
       document.querySelectorAll("#mentionChips .chip").forEach(function (c) { c.classList.remove("active"); });
-      pollMessages();
-    }).catch(function () {}).finally(function () {
       document.getElementById("sendBtn").disabled = false;
-    });
+      if (pollTimer) pollMessages();
+    }
+    if (db) {
+      db.collection("messages").add({ from: SENDER, text: text, createdAt: String(Date.now()) })
+        .then(afterSend)
+        .catch(function () { sendViaRest(text, afterSend); });
+    } else {
+      sendViaRest(text, afterSend);
+    }
   }
 
   document.getElementById("sendBtn").addEventListener("click", sendMessage);
@@ -143,8 +193,7 @@
     });
   });
 
-  pollMessages();
-  setInterval(pollMessages, 2000);
+  startRealtime();
 </script>
 </body>
 </html>
