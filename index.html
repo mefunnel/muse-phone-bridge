@@ -28,6 +28,10 @@
   #composer input { flex: 1; padding: 10px 12px; border: 1px solid #ccd0d5; border-radius: 20px; font-size: 14px; outline: none; }
   #composer button, .btn { padding: 10px 16px; border: none; border-radius: 20px; background: #1877f2; color: #fff; font-size: 14px; cursor: pointer; }
   #composer button:disabled { opacity: .5; cursor: default; }
+  #mentionChips { display: flex; gap: 6px; align-items: center; padding: 0 10px 10px; font-size: 12px; color: #65676b; flex-wrap: wrap; }
+  #mentionChips .chip { padding: 6px 12px; border: 1px solid #ccd0d5; border-radius: 16px; background: #f0f2f5; color: #1c1e21; font-size: 13px; cursor: pointer; }
+  #mentionChips .chip:hover { background: #e4e6eb; }
+  #mentionChips .chip.active { background: #1877f2; color: #fff; border-color: #1877f2; }
   #whoRow { display: flex; gap: 8px; padding: 10px 10px 0; align-items: center; font-size: 13px; }
   #whoRow select { padding: 6px 8px; border-radius: 8px; border: 1px solid #ccd0d5; font-size: 13px; }
   #screenUi { font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto; background: #f0f2f5; border-radius: 8px; padding: 8px; }
@@ -61,6 +65,12 @@
     <div id="composer">
       <input id="msgInput" type="text" placeholder="พิมพ์ข้อความ… (ไม่ใส่ชื่อ = ทำร่วมกันทั้งคู่, @Judy หรือ @Slate = สั่งแยก)" autocomplete="off">
       <button id="sendBtn">ส่ง</button>
+    </div>
+    <div id="mentionChips">
+      <span>แตะเพื่อใส่ชื่อ:</span>
+      <button type="button" class="chip" data-mention="@Judy ">@Judy</button>
+      <button type="button" class="chip" data-mention="@Slate ">@Slate</button>
+      <button type="button" class="chip" data-mention="">ร่วมกัน (ไม่ใส่ชื่อ)</button>
     </div>
   </section>
   <aside id="sideCol">
@@ -220,6 +230,20 @@
   document.getElementById("sendBtn").addEventListener("click", sendMessage);
   document.getElementById("msgInput").addEventListener("keydown", function (e) {
     if (e.key === "Enter") sendMessage();
+  });
+
+  // แตะชิปเพื่อใส่ @ชื่อ ไม่ต้องพิมพ์เอง — @Judy / @Slate = สั่งแยก, ร่วมกัน = ลบชื่อออก
+  document.querySelectorAll("#mentionChips .chip").forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      var input = document.getElementById("msgInput");
+      var mention = chip.getAttribute("data-mention");
+      // ลบ @ชื่อเก่าออกก่อน แล้วใส่ชื่อใหม่ (หรือลบหมดถ้ากด "ร่วมกัน")
+      var text = input.value.replace(/@(?:judy|slate)\s*/gi, "").trim();
+      input.value = mention ? mention + text : text;
+      document.querySelectorAll("#mentionChips .chip").forEach(function (c) { c.classList.remove("active"); });
+      chip.classList.add("active");
+      input.focus();
+    });
   });
 
   document.getElementById("cmdForm").addEventListener("submit", function (e) {
