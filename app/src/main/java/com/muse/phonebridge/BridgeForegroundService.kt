@@ -76,6 +76,10 @@ class BridgeForegroundService : Service() {
             }
             try {
                 server = CommandServer(token, applicationContext).apply { start() }
+                // v0.8.0: Firestore command sync — the companion
+                // controller executor. Starts with the server so the
+                // tablet picks up Firestore commands while it runs.
+                FirestoreSync.start()
             } catch (e: Exception) {
                 server = null
             }
@@ -98,6 +102,10 @@ class BridgeForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        try {
+            FirestoreSync.stop()
+        } catch (_: Exception) {
+        }
         try {
             server?.stop()
         } catch (_: Exception) {
