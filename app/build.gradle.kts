@@ -15,8 +15,8 @@ android {
         applicationId = "com.muse.phonebridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 41
-        versionName = "0.7.2"
+        versionCode = 43
+        versionName = "0.7.3"
     }
 
     // Two builds from one codebase: phone (default) and tablet.
@@ -31,8 +31,8 @@ android {
         create("tablet") {
             dimension = "device"
             applicationIdSuffix = ".tablet"
-            versionCode = 42
-            versionName = "0.7.2-tablet"
+            versionCode = 44
+            versionName = "0.7.3-tablet"
             manifestPlaceholders["appLabel"] = "MuseTabletBridge"
         }
     }
