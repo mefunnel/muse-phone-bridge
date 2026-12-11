@@ -19,6 +19,16 @@ import org.json.JSONObject
  */
 class CommandServer(private val token: String, private val context: android.content.Context) : NanoHTTPD(8080) {
 
+    companion object {
+        // Current server, so the Firestore sync (v0.8.0) can run
+        // commands through the same runCommand the HTTP bridge uses.
+        @Volatile var instance: CommandServer? = null
+    }
+
+    init {
+        instance = this
+    }
+
     override fun serve(session: IHTTPSession): Response {
         // Token via header X-Bridge-Token (all endpoints), or via
         // ?token= query param for GET /cmd only, so a browser (e.g.
@@ -502,7 +512,7 @@ class CommandServer(private val token: String, private val context: android.cont
         }
     }
 
-    private fun runCommand(req: JSONObject): JSONObject {
+    fun runCommand(req: JSONObject): JSONObject {
         val svc = BridgeAccessibilityService.instance
             ?: return JSONObject().put("ok", false).put("error", "accessibility service not on")
         val action = req.optString("action")
