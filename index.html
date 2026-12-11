@@ -53,12 +53,9 @@
 <main>
   <section id="chatCol">
     <div id="whoRow">
-      <label>ฉันคือ:</label>
-      <select id="who">
-        <option value="judy">Judy</option>
-        <option value="slate">Slate</option>
-      </select>
-      <span id="msgCount" style="color:#65676b"></span>
+      <span>ส่งในนาม: <b id="whoName">Judy</b></span>
+      <span style="color:#65676b">· ห้องนี้มีทั้ง Judy และ Slate อยู่ด้วยกัน — ความเห็นของทั้งคู่อาจต่างกัน และนั่นคือข้อดีค่ะ</span>
+      <span style="margin-left:auto;color:#65676b">สลับตัวตน: <a href="?as=judy">Judy</a> · <a href="?as=slate">Slate</a></span>
     </div>
     <div id="messages"></div>
     <div id="composer">
@@ -105,15 +102,20 @@
   var BASE = "https://firestore.googleapis.com/v1/projects/" + PROJECT_ID + "/databases/(default)/documents";
   var POLL_MS = 2000;
 
+  // ตัวตนของผู้ส่งกำหนดจากลิงก์ ?as=judy หรือ ?as=slate — ไม่ต้องเลือกในหน้า
+  // Judy เปิด ?as=judy, Slate เปิด ?as=slate แต่ละคนส่งในนามของตัวเอง
+  // แชทแสดงข้อความของทั้งคู่พร้อมกัน ไม่ต้องเลือกใครคนใดคนหนึ่ง
+  var params = new URLSearchParams(window.location.search);
+  var SENDER = params.get("as") === "slate" ? "slate" : "judy";
+  document.getElementById("whoName").textContent = SENDER === "judy" ? "Judy" : "Slate";
+
   var messagesEl = document.getElementById("messages");
   var statusEl = document.getElementById("statusLine");
   var dotEl = document.getElementById("liveDot");
-  var msgCountEl = document.getElementById("msgCount");
   var screenUiEl = document.getElementById("screenUi");
   var screenPkgEl = document.getElementById("screenPkg");
   var cmdLogEl = document.getElementById("cmdLog");
   var seenMsgIds = {};
-  var lastMsgTime = 0;
 
   function sv(field) { return field && field.stringValue !== undefined ? field.stringValue : ""; }
   function iv(field) { return field && field.integerValue !== undefined ? field.integerValue : ""; }
@@ -129,7 +131,6 @@
     div.innerHTML = '<span class="who">' + esc(who) + " · " + esc(createTime || "") + "</span>" + esc(text);
     messagesEl.appendChild(div);
     messagesEl.scrollTop = messagesEl.scrollHeight;
-    msgCountEl.textContent = Object.keys(seenMsgIds).length + " ข้อความ";
   }
 
   function loadMessages() {
@@ -187,7 +188,7 @@
 
   function sendMessage() {
     var input = document.getElementById("msgInput");
-    var who = document.getElementById("who").value;
+    var who = SENDER;
     var text = input.value.trim();
     if (!text) return;
     var btn = document.getElementById("sendBtn");
@@ -213,7 +214,7 @@
 
   document.getElementById("cmdForm").addEventListener("submit", function (e) {
     e.preventDefault();
-    var who = document.getElementById("who").value;
+    var who = SENDER;
     var action = document.getElementById("cmdAction").value;
     var x = document.getElementById("cmdX").value;
     var y = document.getElementById("cmdY").value;
