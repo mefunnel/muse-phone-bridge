@@ -471,6 +471,17 @@ class CommandServer(private val token: String, private val context: android.cont
             "tap_text" -> svc.tapText(req.optString("text"))
             "type_text" -> svc.typeText(req.optString("text"))
             "tap_xy" -> svc.tapXY(req.optDouble("x").toFloat(), req.optDouble("y").toFloat())
+            "tap_sequence" -> {
+                // v0.7.1: {"action":"tap_sequence","points":[{"x":..,"y":..},...],
+                // "interval_ms":100,"tap_ms":50} — many taps, one dispatch.
+                val arr = req.optJSONArray("points") ?: org.json.JSONArray()
+                val pts = ArrayList<Pair<Float, Float>>()
+                for (i in 0 until minOf(arr.length(), 100)) {
+                    val p = arr.optJSONObject(i) ?: continue
+                    pts.add(p.optDouble("x").toFloat() to p.optDouble("y").toFloat())
+                }
+                svc.tapSequence(pts, req.optLong("interval_ms", 100), req.optLong("tap_ms", 50))
+            }
             "swipe" -> svc.swipe(
                 req.optDouble("x").toFloat(), req.optDouble("y").toFloat(),
                 req.optDouble("x2").toFloat(), req.optDouble("y2").toFloat()
@@ -514,6 +525,7 @@ class CommandServer(private val token: String, private val context: android.cont
             if (action == "ui") put("ui", svc.dumpUi())
             if (action == "clipboard_get") put("text", svc.clipboardGet(req.optBoolean("bring_front", false)) ?: JSONObject.NULL)
             if (action == "boost") svc.lastBoost?.let { put("boost", it) }
+            if (action == "tap_sequence") put("count", req.optJSONArray("points")?.length() ?: 0)
             if (action.startsWith("volume")) {
                 put("volume", svc.musicVolume())
                 put("volume_max", svc.musicVolumeMax())
