@@ -59,7 +59,7 @@
     </div>
     <div id="messages"></div>
     <div id="composer">
-      <input id="msgInput" type="text" placeholder="พิมพ์ข้อความ…" autocomplete="off">
+      <input id="msgInput" type="text" placeholder="พิมพ์ข้อความ… (ไม่ใส่ชื่อ = ทำร่วมกันทั้งคู่, @Judy หรือ @Slate = สั่งแยก)" autocomplete="off">
       <button id="sendBtn">ส่ง</button>
     </div>
   </section>
@@ -125,10 +125,20 @@
   function addMsg(id, from, text, createTime) {
     if (seenMsgIds[id]) return;
     seenMsgIds[id] = true;
+    // กติกา @mention (ไผ่กำหนด): ไม่มีชื่อ = ทำและคิดร่วมกันทั้งคู่
+    // @Judy = สั่ง Judy คนเดียว, @Slate = สั่ง Slate คนเดียว
+    var low = text.toLowerCase();
+    var toJudy = low.indexOf("@judy") !== -1;
+    var toSlate = low.indexOf("@slate") !== -1;
+    var target = "";
+    if (toJudy && toSlate) target = " → Judy + Slate";
+    else if (toJudy) target = " → Judy";
+    else if (toSlate) target = " → Slate";
+    else target = " · ร่วมกัน";
     var div = document.createElement("div");
     div.className = "msg " + (from === "judy" ? "judy" : from === "slate" ? "slate" : "sys");
     var who = from === "judy" ? "Judy" : from === "slate" ? "Slate" : "ระบบ";
-    div.innerHTML = '<span class="who">' + esc(who) + " · " + esc(createTime || "") + "</span>" + esc(text);
+    div.innerHTML = '<span class="who">' + esc(who) + esc(target) + " · " + esc(createTime || "") + "</span>" + esc(text);
     messagesEl.appendChild(div);
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
