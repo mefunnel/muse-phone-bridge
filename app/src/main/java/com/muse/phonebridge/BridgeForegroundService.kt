@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.os.PowerManager
 
 /**
  * Keeps the bridge server alive while the app is in the background.
@@ -32,20 +33,40 @@ class BridgeForegroundService : Service() {
         }
     }
 
+    // Tablet build only: hold a bright wake lock while the server runs
+    // so the screen never sleeps mid-task (the tablet's screen timeout
+    // is short). Released in onDestroy when the server stops.
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val isTablet = BuildConfig.FLAVOR == "tablet"
+        val appName = if (isTablet) "MuseTabletBridge" else "MusePhoneBridge"
+        val deviceWord = if (isTablet) "tablet" else "phone"
         val channelId = "bridge"
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(channelId, "MusePhoneBridge", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(channelId, appName, NotificationManager.IMPORTANCE_LOW)
         )
         val notification = Notification.Builder(this, channelId)
-            .setContentTitle("MusePhoneBridge running")
-            .setContentText("Muse can operate this phone until you stop it.")
+            .setContentTitle("$appName running")
+            .setContentText("Muse can operate this $deviceWord until you stop it.")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .build()
         startForeground(1, notification)
+        if (isTablet && wakeLock == null) {
+            try {
+                val pm = getSystemService(POWER_SERVICE) as PowerManager
+                @Suppress("DEPRECATION")
+                wakeLock = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
+                    "MuseTabletBridge::keep-screen-on"
+                ).apply { acquire() }
+            } catch (_: Exception) {
+                wakeLock = null
+            }
+        }
         if (!isRunning()) {
             val prefs = getSharedPreferences("bridge", Context.MODE_PRIVATE)
             var token = prefs.getString("token", null)
@@ -68,6 +89,11 @@ class BridgeForegroundService : Service() {
         } catch (_: Exception) {
         }
         server = null
+        try {
+            wakeLock?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
         super.onDestroy()
     }
 }

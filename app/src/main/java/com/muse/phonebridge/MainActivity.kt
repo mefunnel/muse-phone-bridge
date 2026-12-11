@@ -7,6 +7,7 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -24,6 +25,19 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         statusText = findViewById(R.id.statusText)
         tokenText = findViewById(R.id.tokenText)
+
+        // Tablet build: own name + version in the header, and keep the
+        // screen on while this activity is visible (the foreground
+        // service holds a wake lock for the background case).
+        val appName = if (BuildConfig.FLAVOR == "tablet") "MuseTabletBridge" else "MusePhoneBridge"
+        findViewById<TextView>(R.id.titleText).text = "$appName v${BuildConfig.VERSION_NAME}"
+        findViewById<TextView>(R.id.footerText).text = if (BuildConfig.FLAVOR == "tablet")
+            "Keep this app open and the Accessibility service on while Muse operates this tablet. The screen stays on while the server runs. Turn the service off any time to stop it."
+        else
+            "Keep this app open and the Accessibility service on while Muse operates the phone. Turn the service off any time to stop it."
+        if (BuildConfig.FLAVOR == "tablet") {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
 
         val prefs = getSharedPreferences("bridge", Context.MODE_PRIVATE)
         var token = prefs.getString("token", null)
