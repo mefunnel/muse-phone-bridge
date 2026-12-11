@@ -80,6 +80,20 @@ class BridgeForegroundService : Service() {
                 server = null
             }
         }
+        if (isTablet) {
+            // Auto-boost on server start (tablet build): free RAM before
+            // work begins, so the tablet is clean every time the server
+            // starts (including the boot auto-start). Best effort on a
+            // background thread — boost() sleeps ~2s and must not block
+            // the main thread; if the accessibility service is not up
+            // yet (instance null) it just skips.
+            Thread {
+                try {
+                    BridgeAccessibilityService.instance?.boost()
+                } catch (_: Exception) {
+                }
+            }.start()
+        }
         return START_STICKY
     }
 
