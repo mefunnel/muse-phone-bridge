@@ -16,6 +16,7 @@
   .msg.judy { background: #1877f2; color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
   .msg.slate { background: #e4e6eb; color: #1c1e21; align-self: flex-start; border-bottom-left-radius: 4px; }
   .msg.sys { background: #fff; color: #65676b; align-self: center; font-size: 13px; border: 1px solid #ccd0d5; }
+  .msg.user { background: #42b72a; color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
   .who { display: block; font-size: 11px; opacity: .75; margin-bottom: 2px; }
   #composer { display: flex; gap: 8px; padding: 10px; background: #fff; border-top: 1px solid #ccd0d5; }
   #msgInput { flex: 1; padding: 10px 14px; border: 1px solid #ccd0d5; border-radius: 20px; font-size: 15px; outline: none; }
@@ -50,8 +51,10 @@
   var PROJECT = "muselink-2f8a4";
   var BASE = "https://firestore.googleapis.com/v1/projects/" + PROJECT + "/databases/(default)/documents";
   var params = new URLSearchParams(location.search);
-  var SENDER = params.get("as") === "slate" ? "slate" : "judy";
-  document.getElementById("whoami").textContent = "ส่งในนาม: " + (SENDER === "judy" ? "Judy" : "Slate");
+  var SENDER = params.get("as");
+  if (SENDER !== "judy" && SENDER !== "slate") SENDER = "user";
+  var SENDER_NAME = SENDER === "judy" ? "Judy" : SENDER === "slate" ? "Slate" : "ไผ่";
+  document.getElementById("whoami").textContent = "ส่งในนาม: " + SENDER_NAME;
   var messagesEl = document.getElementById("messages");
   var seenMsgIds = {};
 
@@ -71,8 +74,8 @@
     else if (toSlate) target = " → Slate";
     else target = " · ร่วมกัน";
     var div = document.createElement("div");
-    div.className = "msg " + (from === "judy" ? "judy" : from === "slate" ? "slate" : "sys");
-    var who = from === "judy" ? "Judy" : from === "slate" ? "Slate" : "ระบบ";
+    div.className = "msg " + (from === "judy" ? "judy" : from === "slate" ? "slate" : from === "user" ? "user" : "sys");
+    var who = from === "judy" ? "Judy" : from === "slate" ? "Slate" : from === "user" ? "ไผ่" : "ระบบ";
     div.innerHTML = '<span class="who">' + esc(who) + esc(target) + " · " + esc(createTime || "") + "</span>" + esc(text);
     messagesEl.appendChild(div);
     messagesEl.scrollTop = messagesEl.scrollHeight;
