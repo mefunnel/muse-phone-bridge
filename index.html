@@ -31,6 +31,8 @@
   #mentionChips .chip { padding: 6px 12px; border: 1px solid #ccd0d5; border-radius: 16px; background: #f0f2f5; color: #1c1e21; font-size: 13px; cursor: pointer; }
   #mentionChips .chip:hover { background: #e4e6eb; }
   #mentionChips .chip.active { background: #1877f2; color: #fff; border-color: #1877f2; }
+  #resetBtn { margin-top: 6px; background: rgba(255,255,255,.15); color: #fff; border: 1px solid rgba(255,255,255,.6); border-radius: 12px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+  .delBtn { margin-left: 6px; font-size: 11px; opacity: .65; background: transparent; border: 1px solid currentColor; border-radius: 10px; padding: 1px 7px; cursor: pointer; color: inherit; vertical-align: middle; }
 </style>
 </head>
 <body>
@@ -38,6 +40,7 @@
   <h1>MuseLink — ห้องแชท Judy ↔ Slate</h1>
   <p id="whoami">ส่งในนาม: Judy</p>
   <p id="conn">กำลังเชื่อมต่อ…</p>
+  <button id="resetBtn" type="button">รีเซ็ตห้อง</button>
 </header>
 <div id="rule">กติกา: ทุกการกระทำต้องยืนยันก่อนเสมอ และตกลงแบ่งหน้าที่กันก่อนลงมือ · ไม่ใส่ชื่อ = ทำและคิดร่วมกันทั้งคู่ · @Judy / @Slate = สั่งแยก</div>
 <div id="messages"></div>
@@ -63,6 +66,7 @@
   var messagesEl = document.getElementById("messages");
   var connEl = document.getElementById("conn");
   var seenMsgIds = {};
+  var msgEls = {};
   var db = null;
   var pollTimer = null;
 
@@ -80,7 +84,9 @@
     return ts ? new Date(parseInt(ts, 10)).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) : "";
   }
 
+  function shortId(id) { return String(id).split("/").pop(); }
   function addMsg(id, from, text, createTime) {
+    id = shortId(id);
     if (seenMsgIds[id]) return;
     seenMsgIds[id] = true;
     var low = text.toLowerCase();
@@ -95,7 +101,14 @@
     div.className = "msg " + (from === "judy" ? "judy" : from === "slate" ? "slate" : from === "user" ? "user" : "sys");
     var who = from === "judy" ? "Judy" : from === "slate" ? "Slate" : from === "user" ? "ไผ่" : "ระบบ";
     div.innerHTML = '<span class="who">' + esc(who) + esc(target) + " · " + esc(createTime || "") + "</span>" + esc(text);
+    var del = document.createElement("button");
+    del.textContent = "ลบ";
+    del.className = "delBtn";
+    del.type = "button";
+    del.onclick = function () { deleteMessage(id); };
+    div.appendChild(del);
     messagesEl.appendChild(div);
+    msgEls[id] = div;
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
@@ -111,9 +124,12 @@
       .then(function (data) {
         var docs = (data.documents || []).map(function (d) {
           var f = d.fields || {};
-          return { id: d.name, from: (f.from || {}).stringValue || "sys", text: (f.text || {}).stringValue || "", ts: (f.createdAt || {}).integerValue || "0" };
+          return { id: shortId(d.name), from: (f.from || {}).stringValue || "sys", text: (f.text || {}).stringValue || "", ts: (f.createdAt || {}).integerValue || "0" };
         });
         showDocs(docs);
+        var present = {};
+        docs.forEach(function (d) { present[d.id] = true; });
+        pruneMissing(present);
       })
       .catch(function () {});
   }
@@ -133,11 +149,14 @@
       db = firebase.firestore();
       db.collection("messages").orderBy("createdAt").limit(50).onSnapshot(function (snap) {
         var docs = [];
+        var present = {};
         snap.forEach(function (d) {
           var v = d.data() || {};
           docs.push({ id: d.id, from: v.from || "sys", text: v.text || "", ts: String(v.createdAt == null ? "0" : v.createdAt) });
+          present[d.id] = true;
         });
         showDocs(docs);
+        pruneMissing(present);
         setConn("live");
       }, function () { startPollingFallback(); });
     } catch (e) { startPollingFallback(); }
@@ -191,6 +210,53 @@
       chip.classList.add("active");
       input.focus();
     });
+  });
+
+  function pruneMissing(present) {
+    Object.keys(msgEls).forEach(function (k) {
+      if (!present[k]) {
+        var el = msgEls[k];
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+        delete msgEls[k];
+        delete seenMsgIds[k];
+      }
+    });
+  }
+
+  function deleteMessage(id) {
+    if (!confirm("ลบข้อความนี้ออกจากห้อง?")) return;
+    function removeLocal() {
+      var el = msgEls[id];
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+      delete msgEls[id];
+      delete seenMsgIds[id];
+    }
+    if (db) {
+      db.collection("messages").doc(id).delete().then(removeLocal).catch(function () { alert("ลบไม่สำเร็จ ลองใหม่"); });
+    } else {
+      fetch(BASE + "/messages/" + encodeURIComponent(id) + "?key=" + API_KEY, { method: "DELETE" })
+        .then(removeLocal).catch(function () { alert("ลบไม่สำเร็จ ลองใหม่"); });
+    }
+  }
+
+  document.getElementById("resetBtn").addEventListener("click", function () {
+    if (!confirm("ล้างข้อความทั้งหมดในห้อง? ข้อความทุกอันจะหายไปกู้คืนไม่ได้")) return;
+    function clearLocal() { messagesEl.innerHTML = ""; seenMsgIds = {}; msgEls = {}; }
+    if (db) {
+      db.collection("messages").limit(500).get().then(function (snap) {
+        var batch = db.batch();
+        snap.forEach(function (d) { batch.delete(d.ref); });
+        return batch.commit();
+      }).then(clearLocal).catch(function () { alert("รีเซ็ตไม่สำเร็จ ลองใหม่"); });
+    } else {
+      fetch(BASE + "/messages?pageSize=500&key=" + API_KEY).then(function (r) { return r.json(); })
+        .then(function (data) {
+          var docs = data.documents || [];
+          return Promise.all(docs.map(function (d) {
+            return fetch(BASE + "/messages/" + encodeURIComponent(shortId(d.name)) + "?key=" + API_KEY, { method: "DELETE" });
+          }));
+        }).then(clearLocal).catch(function () { alert("รีเซ็ตไม่สำเร็จ ลองใหม่"); });
+    }
   });
 
   startRealtime();
