@@ -3,6 +3,19 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Secrets (v0.8.1): FIRESTORE_API_KEY and COMMAND_SECRET are injected at
+// build time from the environment (GitHub Actions secrets) or from
+// local.properties (firestoreApiKey / commandSecret) for local builds.
+// They are compiled into BuildConfig and must never appear in source —
+// this repo is public, and v0.8.0 got flagged by GitHub secret scanning
+// for a hardcoded key. local.properties is git-ignored.
+val localProps = java.util.Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun secretValue(envName: String, propName: String): String =
+    System.getenv(envName) ?: localProps.getProperty(propName, "")
+
 android {
     namespace = "com.muse.phonebridge"
     compileSdk = 34
@@ -15,8 +28,10 @@ android {
         applicationId = "com.muse.phonebridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 45
-        versionName = "0.8.0"
+        versionCode = 49
+        versionName = "0.9.0"
+        buildConfigField("String", "FIRESTORE_API_KEY", "\"${secretValue("FIRESTORE_API_KEY", "firestoreApiKey")}\"")
+        buildConfigField("String", "COMMAND_SECRET", "\"${secretValue("COMMAND_SECRET", "commandSecret")}\"")
     }
 
     // Two builds from one codebase: phone (default) and tablet.
@@ -31,8 +46,8 @@ android {
         create("tablet") {
             dimension = "device"
             applicationIdSuffix = ".tablet"
-            versionCode = 46
-            versionName = "0.8.0-tablet"
+            versionCode = 50
+            versionName = "0.9.0-tablet"
             manifestPlaceholders["appLabel"] = "MuseTabletBridge"
         }
     }
