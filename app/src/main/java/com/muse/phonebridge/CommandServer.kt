@@ -466,6 +466,11 @@ class CommandServer(private val token: String, private val context: android.cont
         val svc = BridgeAccessibilityService.instance
             ?: return JSONObject().put("ok", false).put("error", "accessibility service not on")
         val action = req.optString("action")
+        // v0.7.2 wait_then: filled only when that action runs, so the
+        // response can report whether the trigger fired and what the
+        // chained action returned.
+        var waitThenTriggered = false
+        var waitThenResult: JSONObject? = null
         val ok = when (action) {
             "launch" -> svc.launchApp(req.optString("package"))
             "tap_text" -> svc.tapText(req.optString("text"))
@@ -503,6 +508,25 @@ class CommandServer(private val token: String, private val context: android.cont
                 req.optDouble("x2").toFloat(), req.optDouble("y2").toFloat()
             )
             "wait_for_text" -> svc.waitForText(req.optString("text"), req.optInt("timeout_ms", 15000).toLong())
+            "wait_then" -> {
+                // v0.7.2: local trigger — wait for text, then run one
+                // action immediately on-device, with no cloud round trip
+                // in between. {"action":"wait_then","text":"Create",
+                // "timeout_ms":30000,"then":{"action":"tap_xy","x":400,"y":800}}
+                // The wait polls the accessibility tree locally (300ms);
+                // the chained action fires within milliseconds of the
+                // text appearing. This is the first local see-decide-act
+                // step toward game-level responsiveness.
+                val found = svc.waitForText(req.optString("text"), req.optInt("timeout_ms", 15000).toLong())
+                val thenJson = req.optJSONObject("then")
+                if (found && thenJson != null) {
+                    waitThenTriggered = true
+                    waitThenResult = runCommand(thenJson)
+                    waitThenResult?.optBoolean("ok", false) ?: false
+                } else {
+                    found
+                }
+            }
             "mouse_show" -> svc.showMouse()
             "mouse_move" -> svc.moveMouse(req.optInt("x", 360), req.optInt("y", 800))
             "mouse_click" -> svc.clickMouse()
@@ -526,6 +550,10 @@ class CommandServer(private val token: String, private val context: android.cont
             if (action == "clipboard_get") put("text", svc.clipboardGet(req.optBoolean("bring_front", false)) ?: JSONObject.NULL)
             if (action == "boost") svc.lastBoost?.let { put("boost", it) }
             if (action == "tap_sequence") put("count", req.optJSONArray("points")?.length() ?: 0)
+            if (action == "wait_then") {
+                put("triggered", waitThenTriggered)
+                waitThenResult?.let { put("then", it) }
+            }
             if (action.startsWith("volume")) {
                 put("volume", svc.musicVolume())
                 put("volume_max", svc.musicVolumeMax())
