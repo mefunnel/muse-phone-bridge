@@ -20,7 +20,18 @@ import org.json.JSONObject
 class CommandServer(private val token: String, private val context: android.content.Context) : NanoHTTPD(8080) {
 
     override fun serve(session: IHTTPSession): Response {
-        if (session.headers["x-bridge-token"] != token) {
+        // Token via header X-Bridge-Token (all endpoints), or via
+        // ?token= query param for GET /cmd only, so a browser (e.g.
+        // Slate's device browser, which cannot set a custom header)
+        // can trigger one action by visiting a URL. The token in a
+        // URL is less private than in a header; /cmd is the only
+        // endpoint that accepts it, and the bridge stays reachable
+        // only over the private Tailscale/LAN network.
+        val isCmd = session.method == Method.GET && session.uri == "/cmd"
+        val queryToken = session.parameters["token"]?.firstOrNull()
+        val authed = session.headers["x-bridge-token"] == token ||
+            (isCmd && queryToken == token)
+        if (!authed) {
             return json(401, JSONObject().put("ok", false).put("error", "bad token"))
         }
         return try {
@@ -335,6 +346,35 @@ class CommandServer(private val token: String, private val context: android.cont
                         put("ok", svc != null)
                         put("ui", svc?.dumpUi() ?: "")
                     })
+                }
+                session.method == Method.GET && session.uri == "/cmd" -> {
+                    // v0.7.3: one action by URL, for a browser that
+                    // cannot POST JSON or set a header (Slate's device
+                    // browser). Example:
+                    // /cmd?token=...&action=tap_xy&x=100&y=200
+                    // Query params map to the runCommand JSON fields.
+                    // Nested actions (tap_sequence, wait_then) are not
+                    // supported here; use POST /command for those.
+                    val req = JSONObject()
+                    val p = session.parameters
+                    fun s(name: String): String? = p[name]?.firstOrNull()
+                    s("action")?.let { req.put("action", it) }
+                    s("text")?.let { req.put("text", it) }
+                    s("package")?.let { req.put("package", it) }
+                    s("direction")?.let { req.put("direction", it) }
+                    s("x")?.toDoubleOrNull()?.let { req.put("x", it) }
+                    s("y")?.toDoubleOrNull()?.let { req.put("y", it) }
+                    s("x2")?.toDoubleOrNull()?.let { req.put("x2", it) }
+                    s("y2")?.toDoubleOrNull()?.let { req.put("y2", it) }
+                    s("ms")?.toIntOrNull()?.let { req.put("ms", it) }
+                    s("timeout_ms")?.toIntOrNull()?.let { req.put("timeout_ms", it) }
+                    s("level")?.toIntOrNull()?.let { req.put("level", it) }
+                    s("fade_ms")?.toLongOrNull()?.let { req.put("fade_ms", it) }
+                    s("out")?.toBooleanStrictOrNull()?.let { req.put("out", it) }
+                    s("on")?.toBooleanStrictOrNull()?.let { req.put("on", it) }
+                    s("enabled")?.toBooleanStrictOrNull()?.let { req.put("enabled", it) }
+                    s("bring_front")?.toBooleanStrictOrNull()?.let { req.put("bring_front", it) }
+                    json(200, runCommand(req))
                 }
                 session.method == Method.POST && session.uri == "/batch" -> {
                     // Run several actions in one HTTP round trip, e.g.
