@@ -335,6 +335,28 @@ class BridgeAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
+    /**
+     * Fast tap sequence (v0.7.1): dispatch many taps in ONE
+     * GestureDescription so the system executes them back-to-back with
+     * precise timing, instead of one HTTP round trip (and one dispatch)
+     * per tap. The tablet runs the rapid input locally — the first step
+     * toward game-level control, where the cloud only sends the plan
+     * and the device executes the fast loop. Each tap is one stroke
+     * starting at i * intervalMs and lasting tapMs. Returns false when
+     * there is nothing to tap or the dispatch is rejected.
+     */
+    fun tapSequence(points: List<Pair<Float, Float>>, intervalMs: Long, tapMs: Long): Boolean {
+        if (points.isEmpty()) return false
+        val builder = GestureDescription.Builder()
+        for ((i, p) in points.withIndex()) {
+            val path = Path().apply { moveTo(p.first, p.second) }
+            builder.addStroke(
+                GestureDescription.StrokeDescription(path, i * intervalMs, tapMs)
+            )
+        }
+        return dispatchGesture(builder.build(), null, null)
+    }
+
     fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 300): Boolean {
         val path = Path().apply {
             moveTo(x1, y1)
