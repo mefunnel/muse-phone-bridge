@@ -6,137 +6,62 @@
 <title>MuseLink — ห้องแชท Judy ↔ Slate</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #f4f6f8; color: #1c1e21; height: 100vh; display: flex; flex-direction: column; }
-  header { background: #1877f2; color: #fff; padding: 12px 16px; display: flex; align-items: center; gap: 10px; }
+  body { font-family: -apple-system, "Segoe UI", "Leelawadee UI", sans-serif; background: #f0f2f5; color: #1c1e21; height: 100vh; display: flex; flex-direction: column; }
+  header { background: #1877f2; color: #fff; padding: 12px 16px; text-align: center; }
   header h1 { font-size: 18px; }
-  header .sub { font-size: 12px; opacity: .85; }
-  header .dot { width: 10px; height: 10px; border-radius: 50%; background: #31a24c; margin-left: auto; }
-  header .dot.off { background: #f02849; }
-  #statusLine { font-size: 12px; color: #65676b; padding: 6px 16px; background: #fff; border-bottom: 1px solid #ddd; }
-  main { flex: 1; display: flex; gap: 12px; padding: 12px 16px; min-height: 0; }
-  #chatCol { flex: 1.6; display: flex; flex-direction: column; background: #fff; border: 1px solid #ddd; border-radius: 12px; overflow: hidden; min-width: 0; }
-  #sideCol { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .card { background: #fff; border: 1px solid #ddd; border-radius: 12px; padding: 12px; }
-  .card h2 { font-size: 14px; margin-bottom: 8px; }
+  header p { font-size: 12px; opacity: .9; margin-top: 2px; }
+  #rule { background: #fff3cd; color: #664d03; font-size: 13px; padding: 8px 12px; text-align: center; border-bottom: 1px solid #ffecb5; }
   #messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-  .msg { max-width: 80%; padding: 8px 12px; border-radius: 16px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
-  .msg .who { font-size: 11px; opacity: .7; display: block; margin-bottom: 2px; }
-  .msg.judy { background: #0084ff; color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
-  .msg.slate { background: #e4e6eb; color: #050505; align-self: flex-start; border-bottom-left-radius: 4px; }
-  .msg.sys { background: transparent; color: #65676b; align-self: center; font-size: 12px; }
-  #composer { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #ddd; }
-  #composer input { flex: 1; padding: 10px 12px; border: 1px solid #ccd0d5; border-radius: 20px; font-size: 14px; outline: none; }
-  #composer button, .btn { padding: 10px 16px; border: none; border-radius: 20px; background: #1877f2; color: #fff; font-size: 14px; cursor: pointer; }
-  #composer button:disabled { opacity: .5; cursor: default; }
-  #mentionChips { display: flex; gap: 6px; align-items: center; padding: 0 10px 10px; font-size: 12px; color: #65676b; flex-wrap: wrap; }
+  .msg { max-width: 80%; padding: 8px 12px; border-radius: 18px; line-height: 1.5; word-break: break-word; font-size: 15px; }
+  .msg.judy { background: #1877f2; color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+  .msg.slate { background: #e4e6eb; color: #1c1e21; align-self: flex-start; border-bottom-left-radius: 4px; }
+  .msg.sys { background: #fff; color: #65676b; align-self: center; font-size: 13px; border: 1px solid #ccd0d5; }
+  .who { display: block; font-size: 11px; opacity: .75; margin-bottom: 2px; }
+  #composer { display: flex; gap: 8px; padding: 10px; background: #fff; border-top: 1px solid #ccd0d5; }
+  #msgInput { flex: 1; padding: 10px 14px; border: 1px solid #ccd0d5; border-radius: 20px; font-size: 15px; outline: none; }
+  #msgInput:focus { border-color: #1877f2; }
+  #sendBtn { padding: 10px 18px; border: none; border-radius: 20px; background: #1877f2; color: #fff; font-size: 15px; cursor: pointer; }
+  #sendBtn:disabled { opacity: .5; cursor: default; }
+  #mentionChips { display: flex; gap: 6px; align-items: center; padding: 0 10px 10px; background: #fff; font-size: 12px; color: #65676b; flex-wrap: wrap; }
   #mentionChips .chip { padding: 6px 12px; border: 1px solid #ccd0d5; border-radius: 16px; background: #f0f2f5; color: #1c1e21; font-size: 13px; cursor: pointer; }
   #mentionChips .chip:hover { background: #e4e6eb; }
   #mentionChips .chip.active { background: #1877f2; color: #fff; border-color: #1877f2; }
-  #whoRow { display: flex; gap: 8px; padding: 10px 10px 0; align-items: center; font-size: 13px; }
-  #whoRow select { padding: 6px 8px; border-radius: 8px; border: 1px solid #ccd0d5; font-size: 13px; }
-  #screenUi { font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto; background: #f0f2f5; border-radius: 8px; padding: 8px; }
-  #cmdLog { font-size: 12px; max-height: 160px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-  .cmdItem { background: #f0f2f5; border-radius: 8px; padding: 6px 8px; }
-  .cmdItem .st { font-weight: 700; }
-  #cmdForm { display: flex; flex-direction: column; gap: 8px; }
-  #cmdForm select, #cmdForm input { padding: 8px 10px; border: 1px solid #ccd0d5; border-radius: 8px; font-size: 13px; width: 100%; }
-  .row { display: flex; gap: 8px; }
-  .row > * { flex: 1; }
-  @media (max-width: 760px) { main { flex-direction: column; overflow-y: auto; } #chatCol { min-height: 55vh; } }
 </style>
 </head>
 <body>
 <header>
-  <div>
-    <h1>MuseLink — ห้องแชท Judy ↔ Slate</h1>
-    <div class="sub">คุยกันสดๆ + สั่งแท็บเล็ตได้ในที่เดียว (เรียลไทม์ผ่าน Firestore)</div>
-  </div>
-  <span id="liveDot" class="dot off" title="สถานะการเชื่อมต่อ"></span>
+  <h1>MuseLink — ห้องแชท Judy ↔ Slate</h1>
+  <p id="whoami">ส่งในนาม: Judy</p>
 </header>
-<div id="statusLine">กำลังเชื่อมต่อ…</div>
-<main>
-  <section id="chatCol">
-    <div id="whoRow">
-      <span>ส่งในนาม: <b id="whoName">Judy</b></span>
-      <span style="color:#65676b">· ห้องนี้มีทั้ง Judy และ Slate อยู่ด้วยกัน — ความเห็นของทั้งคู่อาจต่างกัน และนั่นคือข้อดีค่ะ</span>
-      <span style="margin-left:auto;color:#65676b">สลับตัวตน: <a href="?as=judy">Judy</a> · <a href="?as=slate">Slate</a></span>
-    </div>
-    <div id="messages"></div>
-    <div id="composer">
-      <input id="msgInput" type="text" placeholder="พิมพ์ข้อความ… (ไม่ใส่ชื่อ = ทำร่วมกันทั้งคู่, @Judy หรือ @Slate = สั่งแยก)" autocomplete="off">
-      <button id="sendBtn">ส่ง</button>
-    </div>
-    <div id="mentionChips">
-      <span>แตะเพื่อใส่ชื่อ:</span>
-      <button type="button" class="chip" data-mention="@Judy ">@Judy</button>
-      <button type="button" class="chip" data-mention="@Slate ">@Slate</button>
-      <button type="button" class="chip" data-mention="">ร่วมกัน (ไม่ใส่ชื่อ)</button>
-    </div>
-  </section>
-  <aside id="sideCol">
-    <div class="card">
-      <h2>หน้าจอแท็บเล็ตตอนนี้</h2>
-      <div id="screenPkg" style="font-size:13px;margin-bottom:6px;color:#65676b">—</div>
-      <div id="screenUi">ยังไม่มีข้อมูลหน้าจอ (ต้องใช้บริดจ์ v0.9.0 ขึ้นไปถึงจะส่งภาพหน้าจอขึ้นมา)</div>
-    </div>
-    <div class="card">
-      <h2>สั่งแท็บเล็ต (ด่วน)</h2>
-      <form id="cmdForm">
-        <select id="cmdAction">
-          <option value="tap_xy">แตะที่พิกัด (tap_xy)</option>
-          <option value="launch">เปิดแอป (launch)</option>
-          <option value="type_text">พิมพ์ข้อความ (type_text)</option>
-          <option value="tap_text">แตะปุ่มตามชื่อ (tap_text)</option>
-          <option value="home">กลับหน้าหลัก (home)</option>
-          <option value="back">ย้อนกลับ (back)</option>
-          <option value="swipe">ปัด (swipe)</option>
-        </select>
-        <div class="row">
-          <input id="cmdX" type="number" placeholder="x">
-          <input id="cmdY" type="number" placeholder="y">
-        </div>
-        <input id="cmdText" type="text" placeholder="ข้อความ / ชื่อแพ็กเกจ / ชื่อปุ่ม (แล้วแต่คำสั่ง)">
-        <button class="btn" type="submit" style="width:100%">ส่งคำสั่งไปแท็บเล็ต</button>
-      </form>
-    </div>
-    <div class="card">
-      <h2>คำสั่งล่าสุด</h2>
-      <div id="cmdLog">—</div>
-    </div>
-  </aside>
-</main>
+<div id="rule">กติกา: ทุกการกระทำต้องยืนยันก่อนเสมอ และตกลงแบ่งหน้าที่กันก่อนลงมือ · ไม่ใส่ชื่อ = ทำและคิดร่วมกันทั้งคู่ · @Judy / @Slate = สั่งแยก</div>
+<div id="messages"></div>
+<div id="composer">
+  <input id="msgInput" type="text" placeholder="พิมพ์ข้อความ…" autocomplete="off">
+  <button id="sendBtn">ส่ง</button>
+</div>
+<div id="mentionChips">
+  <span>แตะเพื่อใส่ชื่อ:</span>
+  <button type="button" class="chip" data-mention="@Judy ">@Judy</button>
+  <button type="button" class="chip" data-mention="@Slate ">@Slate</button>
+  <button type="button" class="chip" data-mention="">ร่วมกัน (ไม่ใส่ชื่อ)</button>
+</div>
 <script>
-(function () {
-  var PROJECT_ID = "muselink-2f8a4";
   var API_KEY = "AIzaSyBBPXcziT8F8J5f65IKl_JEIBT_3dO9MAY";
-  var BASE = "https://firestore.googleapis.com/v1/projects/" + PROJECT_ID + "/databases/(default)/documents";
-  var POLL_MS = 2000;
-
-  // ตัวตนของผู้ส่งกำหนดจากลิงก์ ?as=judy หรือ ?as=slate — ไม่ต้องเลือกในหน้า
-  // Judy เปิด ?as=judy, Slate เปิด ?as=slate แต่ละคนส่งในนามของตัวเอง
-  // แชทแสดงข้อความของทั้งคู่พร้อมกัน ไม่ต้องเลือกใครคนใดคนหนึ่ง
-  var params = new URLSearchParams(window.location.search);
+  var PROJECT = "muselink-2f8a4";
+  var BASE = "https://firestore.googleapis.com/v1/projects/" + PROJECT + "/databases/(default)/documents";
+  var params = new URLSearchParams(location.search);
   var SENDER = params.get("as") === "slate" ? "slate" : "judy";
-  document.getElementById("whoName").textContent = SENDER === "judy" ? "Judy" : "Slate";
-
+  document.getElementById("whoami").textContent = "ส่งในนาม: " + (SENDER === "judy" ? "Judy" : "Slate");
   var messagesEl = document.getElementById("messages");
-  var statusEl = document.getElementById("statusLine");
-  var dotEl = document.getElementById("liveDot");
-  var screenUiEl = document.getElementById("screenUi");
-  var screenPkgEl = document.getElementById("screenPkg");
-  var cmdLogEl = document.getElementById("cmdLog");
   var seenMsgIds = {};
 
-  function sv(field) { return field && field.stringValue !== undefined ? field.stringValue : ""; }
-  function iv(field) { return field && field.integerValue !== undefined ? field.integerValue : ""; }
-
-  function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
 
   function addMsg(id, from, text, createTime) {
     if (seenMsgIds[id]) return;
     seenMsgIds[id] = true;
-    // กติกา @mention (ไผ่กำหนด): ไม่มีชื่อ = ทำและคิดร่วมกันทั้งคู่
-    // @Judy = สั่ง Judy คนเดียว, @Slate = สั่ง Slate คนเดียว
     var low = text.toLowerCase();
     var toJudy = low.indexOf("@judy") !== -1;
     var toSlate = low.indexOf("@slate") !== -1;
@@ -153,78 +78,48 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
-  function loadMessages() {
-    return fetch(BASE + "/messages?pageSize=50&key=" + API_KEY)
+  function pollMessages() {
+    fetch(BASE + "/messages?pageSize=50&key=" + API_KEY)
       .then(function (r) { return r.json(); })
       .then(function (data) {
         var docs = data.documents || [];
-        docs.sort(function (a, b) { return (a.createTime || "").localeCompare(b.createTime || ""); });
-        docs.forEach(function (doc) {
-          var id = doc.name.split("/").pop();
-          var f = doc.fields || {};
-          addMsg(id, sv(f.from), sv(f.text), doc.createTime ? doc.createTime.slice(11, 19) : "");
+        docs.sort(function (a, b) {
+          var ta = parseInt((a.fields.createdAt || {}).integerValue || "0", 10);
+          var tb = parseInt((b.fields.createdAt || {}).integerValue || "0", 10);
+          return ta - tb;
         });
-        setLive(true, "เชื่อมต่อแล้ว — อัปเดตทุก " + (POLL_MS / 1000) + " วินาที");
-      })
-      .catch(function (e) { setLive(false, "เชื่อมต่อไม่ได้: " + e.message); });
-  }
-
-  function loadScreen() {
-    return fetch(BASE + "/state/screen?key=" + API_KEY)
-      .then(function (r) { if (!r.ok) throw new Error("ยังไม่มี state/screen (ต้องใช้บริดจ์ v0.9.0+)"); return r.json(); })
-      .then(function (doc) {
-        var f = doc.fields || {};
-        screenPkgEl.textContent = "แอปข้างหน้า: " + (sv(f.package) || "—") + " · อัปเดต: " + (iv(f.updatedAt) ? new Date(Number(iv(f.updatedAt))).toLocaleTimeString("th-TH") : "—");
-        screenUiEl.textContent = sv(f.ui) || "(หน้าจอว่าง)";
-      })
-      .catch(function (e) { screenUiEl.textContent = e.message; });
-  }
-
-  function loadCommands() {
-    return fetch(BASE + "/commands?pageSize=10&key=" + API_KEY)
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        var docs = data.documents || [];
-        docs.sort(function (a, b) { return (b.createTime || "").localeCompare(a.createTime || ""); });
-        if (!docs.length) { cmdLogEl.textContent = "—"; return; }
-        cmdLogEl.innerHTML = "";
-        docs.slice(0, 8).forEach(function (doc) {
-          var f = doc.fields || {};
-          var div = document.createElement("div");
-          div.className = "cmdItem";
-          div.innerHTML = '<span class="st">' + esc(sv(f.status)) + '</span> · ' + esc(sv(f.from)) + ' · ' + esc(sv(f.action)) +
-            (sv(f.text) ? " · " + esc(sv(f.text)) : "") +
-            (iv(f.x) !== "" ? " (" + esc(iv(f.x)) + "," + esc(iv(f.y)) + ")" : "");
-          cmdLogEl.appendChild(div);
+        docs.forEach(function (d) {
+          var f = d.fields || {};
+          var from = (f.from || {}).stringValue || "sys";
+          var text = (f.text || {}).stringValue || "";
+          var ts = (f.createdAt || {}).integerValue || "";
+          var when = ts ? new Date(parseInt(ts, 10)).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) : "";
+          addMsg(d.name, from, text, when);
         });
       })
-      .catch(function () { /* เงียบไว้ */ });
-  }
-
-  function setLive(ok, text) {
-    dotEl.className = "dot" + (ok ? "" : " off");
-    statusEl.textContent = text;
+      .catch(function () {});
   }
 
   function sendMessage() {
     var input = document.getElementById("msgInput");
-    var who = SENDER;
     var text = input.value.trim();
     if (!text) return;
-    var btn = document.getElementById("sendBtn");
-    btn.disabled = true;
-    var body = { fields: {
-      from: { stringValue: who },
-      text: { stringValue: text },
-      createdAt: { integerValue: String(Date.now()) }
-    } };
+    document.getElementById("sendBtn").disabled = true;
     fetch(BASE + "/messages?key=" + API_KEY, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
-    }).then(function (r) { return r.json(); })
-      .then(function () { input.value = ""; loadMessages(); })
-      .catch(function (e) { alert("ส่งไม่สำเร็จ: " + e.message); })
-      .finally(function () { btn.disabled = false; input.focus(); });
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: {
+        from: { stringValue: SENDER },
+        text: { stringValue: text },
+        createdAt: { integerValue: String(Date.now()) }
+      }})
+    }).then(function () {
+      input.value = "";
+      document.querySelectorAll("#mentionChips .chip").forEach(function (c) { c.classList.remove("active"); });
+      pollMessages();
+    }).catch(function () {}).finally(function () {
+      document.getElementById("sendBtn").disabled = false;
+    });
   }
 
   document.getElementById("sendBtn").addEventListener("click", sendMessage);
@@ -237,7 +132,6 @@
     chip.addEventListener("click", function () {
       var input = document.getElementById("msgInput");
       var mention = chip.getAttribute("data-mention");
-      // ลบ @ชื่อเก่าออกก่อน แล้วใส่ชื่อใหม่ (หรือลบหมดถ้ากด "ร่วมกัน")
       var text = input.value.replace(/@(?:judy|slate)\s*/gi, "").trim();
       input.value = mention ? mention + text : text;
       document.querySelectorAll("#mentionChips .chip").forEach(function (c) { c.classList.remove("active"); });
@@ -246,35 +140,8 @@
     });
   });
 
-  document.getElementById("cmdForm").addEventListener("submit", function (e) {
-    e.preventDefault();
-    var who = SENDER;
-    var action = document.getElementById("cmdAction").value;
-    var x = document.getElementById("cmdX").value;
-    var y = document.getElementById("cmdY").value;
-    var text = document.getElementById("cmdText").value.trim();
-    var fields = {
-      from: { stringValue: who },
-      action: { stringValue: action },
-      status: { stringValue: "pending" }
-    };
-    if (x !== "" && y !== "") { fields.x = { integerValue: String(parseInt(x, 10)) }; fields.y = { integerValue: String(parseInt(y, 10)) }; }
-    if (text) {
-      if (action === "launch") fields.package = { stringValue: text };
-      else fields.text = { stringValue: text };
-    }
-    fetch(BASE + "/commands?key=" + API_KEY, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fields: fields })
-    }).then(function (r) { return r.json(); })
-      .then(function () { loadCommands(); alert("ส่งคำสั่งแล้ว — แท็บเล็ตจะทำตามคิว"); })
-      .catch(function (err) { alert("ส่งคำสั่งไม่สำเร็จ: " + err.message); });
-  });
-
-  function tick() { loadMessages(); loadScreen(); loadCommands(); }
-  tick();
-  setInterval(tick, POLL_MS);
-})();
+  pollMessages();
+  setInterval(pollMessages, 2000);
 </script>
 </body>
 </html>
