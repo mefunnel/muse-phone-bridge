@@ -28,8 +28,8 @@ android {
         applicationId = "com.muse.phonebridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 49
-        versionName = "0.9.0"
+        versionCode = 51
+        versionName = "0.9.1"
         buildConfigField("String", "FIRESTORE_API_KEY", "\"${secretValue("FIRESTORE_API_KEY", "firestoreApiKey")}\"")
         buildConfigField("String", "COMMAND_SECRET", "\"${secretValue("COMMAND_SECRET", "commandSecret")}\"")
     }
@@ -46,8 +46,8 @@ android {
         create("tablet") {
             dimension = "device"
             applicationIdSuffix = ".tablet"
-            versionCode = 50
-            versionName = "0.9.0-tablet"
+            versionCode = 52
+            versionName = "0.9.1-tablet"
             manifestPlaceholders["appLabel"] = "MuseTabletBridge"
         }
     }
