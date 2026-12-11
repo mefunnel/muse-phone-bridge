@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -9,7 +11,7 @@ plugins {
 // They are compiled into BuildConfig and must never appear in source —
 // this repo is public, and v0.8.0 got flagged by GitHub secret scanning
 // for a hardcoded key. local.properties is git-ignored.
-val localProps = java.util.Properties().apply {
+val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
