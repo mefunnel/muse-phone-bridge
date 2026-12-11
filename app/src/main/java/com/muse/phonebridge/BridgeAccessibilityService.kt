@@ -368,6 +368,73 @@ class BridgeAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
+    /**
+     * Drag-and-hold (for virtual joysticks in games): touch at
+     * (x1, y1), drag to (x2, y2) over moveMs, then keep the finger
+     * down at (x2, y2) for holdMs before releasing, all in ONE
+     * gesture. A plain swipe releases after ~300ms and a long_press
+     * never leaves its start point, so neither keeps a joystick
+     * deflected; this does, and the character keeps walking for the
+     * whole hold.
+     *
+     * Implementation: two strokes joined with continueStroke
+     * (API 26+, which is this app's minSdk). The first stroke has
+     * willContinue=true so the finger stays down at the end of the
+     * drag; the continuation stroke starts exactly when the first
+     * ends (startTime = moveMs) and holds the end point. One long
+     * single stroke would not work: the system would spread the
+     * drag over the full duration, so the joystick would only reach
+     * full deflection at the very end.
+     *
+     * Blocks until the gesture completes or is cancelled (plus a
+     * 2s grace timeout), so the HTTP response / next batch step /
+     * screenshot happens after the movement, not mid-hold. Returns
+     * true only when the gesture ran to completion.
+     */
+    fun dragHold(
+        x1: Float, y1: Float, x2: Float, y2: Float,
+        holdMs: Long = 3000, moveMs: Long = 300
+    ): Boolean {
+        val move = moveMs.coerceIn(50, 2000)
+        val hold = holdMs.coerceIn(0, 15000)
+        val dragPath = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val builder = GestureDescription.Builder()
+        if (hold == 0L) {
+            builder.addStroke(GestureDescription.StrokeDescription(dragPath, 0, move))
+        } else {
+            val dragStroke = GestureDescription.StrokeDescription(dragPath, 0, move, true)
+            val holdPath = Path().apply {
+                moveTo(x2, y2)
+                lineTo(x2, y2)
+            }
+            builder.addStroke(dragStroke)
+            builder.addStroke(dragStroke.continueStroke(holdPath, move, hold, false))
+        }
+        val done = java.util.concurrent.CountDownLatch(1)
+        var completed = false
+        val dispatched = dispatchGesture(
+            builder.build(),
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    completed = true
+                    done.countDown()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    completed = false
+                    done.countDown()
+                }
+            },
+            mainHandler
+        )
+        if (!dispatched) return false
+        done.await(move + hold + 2000, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return completed
+    }
+
     fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
     fun home(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
     fun recents(): Boolean = performGlobalAction(GLOBAL_ACTION_RECENTS)

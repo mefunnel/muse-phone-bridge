@@ -11,9 +11,12 @@ import org.json.JSONObject
  * phone's own Wi-Fi LAN address. Every request must carry the token
  * shown in MainActivity as header X-Bridge-Token.
  *
- * POST /command  {"action":"launch|tap_text|type_text|tap_xy|swipe|back|home|ui",
+ * POST /command  {"action":"launch|tap_text|type_text|tap_xy|swipe|drag_hold|back|home|ui",
  *                 "package":"com.ainate.ai.video.generate",
  *                 "text":"Generate", "x":540, "y":1200, "x2":540, "y2":400}
+ *                 drag_hold also takes "hold_ms" (default 3000) and
+ *                 "move_ms" (default 300): drag x,y -> x2,y2, then
+ *                 hold the finger at x2,y2 for hold_ms (joysticks).
  * GET  /status   {"ok":true,"service":true,"package":"..."}
  * GET  /ui       {"ok":true,"ui":"...visible text..."}
  */
@@ -377,6 +380,8 @@ class CommandServer(private val token: String, private val context: android.cont
                     s("x2")?.toDoubleOrNull()?.let { req.put("x2", it) }
                     s("y2")?.toDoubleOrNull()?.let { req.put("y2", it) }
                     s("ms")?.toIntOrNull()?.let { req.put("ms", it) }
+                    s("hold_ms")?.toLongOrNull()?.let { req.put("hold_ms", it) }
+                    s("move_ms")?.toLongOrNull()?.let { req.put("move_ms", it) }
                     s("timeout_ms")?.toIntOrNull()?.let { req.put("timeout_ms", it) }
                     s("level")?.toIntOrNull()?.let { req.put("level", it) }
                     s("fade_ms")?.toLongOrNull()?.let { req.put("fade_ms", it) }
@@ -541,6 +546,11 @@ class CommandServer(private val token: String, private val context: android.cont
                 req.optDouble("x").toFloat(), req.optDouble("y").toFloat(),
                 req.optDouble("x2").toFloat(), req.optDouble("y2").toFloat()
             )
+            "drag_hold" -> svc.dragHold(
+                req.optDouble("x").toFloat(), req.optDouble("y").toFloat(),
+                req.optDouble("x2").toFloat(), req.optDouble("y2").toFloat(),
+                req.optLong("hold_ms", 3000), req.optLong("move_ms", 300)
+            )
             "back" -> svc.back()
             "home" -> svc.home()
             "recents" -> svc.recents()
@@ -600,6 +610,10 @@ class CommandServer(private val token: String, private val context: android.cont
             if (action == "clipboard_get") put("text", svc.clipboardGet(req.optBoolean("bring_front", false)) ?: JSONObject.NULL)
             if (action == "boost") svc.lastBoost?.let { put("boost", it) }
             if (action == "tap_sequence") put("count", req.optJSONArray("points")?.length() ?: 0)
+            if (action == "drag_hold") {
+                put("hold_ms", req.optLong("hold_ms", 3000))
+                put("move_ms", req.optLong("move_ms", 300))
+            }
             if (action == "wait_then") {
                 put("triggered", waitThenTriggered)
                 waitThenResult?.let { put("then", it) }
