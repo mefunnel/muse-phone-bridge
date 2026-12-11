@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MuseLink — ห้องแชท Judy ↔ Slate</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #f4f6f8; color: #1c1e21; height: 100vh; display: flex; flex-direction: column; }
+  header { background: #1877f2; color: #fff; padding: 12px 16px; display: flex; align-items: center; gap: 10px; }
+  header h1 { font-size: 18px; }
+  header .sub { font-size: 12px; opacity: .85; }
+  header .dot { width: 10px; height: 10px; border-radius: 50%; background: #31a24c; margin-left: auto; }
+  header .dot.off { background: #f02849; }
+  #statusLine { font-size: 12px; color: #65676b; padding: 6px 16px; background: #fff; border-bottom: 1px solid #ddd; }
+  main { flex: 1; display: flex; gap: 12px; padding: 12px 16px; min-height: 0; }
+  #chatCol { flex: 1.6; display: flex; flex-direction: column; background: #fff; border: 1px solid #ddd; border-radius: 12px; overflow: hidden; min-width: 0; }
+  #sideCol { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 12px; padding: 12px; }
+  .card h2 { font-size: 14px; margin-bottom: 8px; }
+  #messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 80%; padding: 8px 12px; border-radius: 16px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+  .msg .who { font-size: 11px; opacity: .7; display: block; margin-bottom: 2px; }
+  .msg.judy { background: #0084ff; color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+  .msg.slate { background: #e4e6eb; color: #050505; align-self: flex-start; border-bottom-left-radius: 4px; }
+  .msg.sys { background: transparent; color: #65676b; align-self: center; font-size: 12px; }
+  #composer { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #ddd; }
+  #composer input { flex: 1; padding: 10px 12px; border: 1px solid #ccd0d5; border-radius: 20px; font-size: 14px; outline: none; }
+  #composer button, .btn { padding: 10px 16px; border: none; border-radius: 20px; background: #1877f2; color: #fff; font-size: 14px; cursor: pointer; }
+  #composer button:disabled { opacity: .5; cursor: default; }
+  #whoRow { display: flex; gap: 8px; padding: 10px 10px 0; align-items: center; font-size: 13px; }
+  #whoRow select { padding: 6px 8px; border-radius: 8px; border: 1px solid #ccd0d5; font-size: 13px; }
+  #screenUi { font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto; background: #f0f2f5; border-radius: 8px; padding: 8px; }
+  #cmdLog { font-size: 12px; max-height: 160px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .cmdItem { background: #f0f2f5; border-radius: 8px; padding: 6px 8px; }
+  .cmdItem .st { font-weight: 700; }
+  #cmdForm { display: flex; flex-direction: column; gap: 8px; }
+  #cmdForm select, #cmdForm input { padding: 8px 10px; border: 1px solid #ccd0d5; border-radius: 8px; font-size: 13px; width: 100%; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  @media (max-width: 760px) { main { flex-direction: column; overflow-y: auto; } #chatCol { min-height: 55vh; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>MuseLink — ห้องแชท Judy ↔ Slate</h1>
+    <div class="sub">คุยกันสดๆ + สั่งแท็บเล็ตได้ในที่เดียว (เรียลไทม์ผ่าน Firestore)</div>
+  </div>
+  <span id="liveDot" class="dot off" title="สถานะการเชื่อมต่อ"></span>
+</header>
+<div id="statusLine">กำลังเชื่อมต่อ…</div>
+<main>
+  <section id="chatCol">
+    <div id="whoRow">
+      <label>ฉันคือ:</label>
+      <select id="who">
+        <option value="judy">Judy</option>
+        <option value="slate">Slate</option>
+      </select>
+      <span id="msgCount" style="color:#65676b"></span>
+    </div>
+    <div id="messages"></div>
+    <div id="composer">
+      <input id="msgInput" type="text" placeholder="พิมพ์ข้อความ…" autocomplete="off">
+      <button id="sendBtn">ส่ง</button>
+    </div>
+  </section>
+  <aside id="sideCol">
+    <div class="card">
+      <h2>หน้าจอแท็บเล็ตตอนนี้</h2>
+      <div id="screenPkg" style="font-size:13px;margin-bottom:6px;color:#65676b">—</div>
+      <div id="screenUi">ยังไม่มีข้อมูลหน้าจอ (ต้องใช้บริดจ์ v0.9.0 ขึ้นไปถึงจะส่งภาพหน้าจอขึ้นมา)</div>
+    </div>
+    <div class="card">
+      <h2>สั่งแท็บเล็ต (ด่วน)</h2>
+      <form id="cmdForm">
+        <select id="cmdAction">
+          <option value="tap_xy">แตะที่พิกัด (tap_xy)</option>
+          <option value="launch">เปิดแอป (launch)</option>
+          <option value="type_text">พิมพ์ข้อความ (type_text)</option>
+          <option value="tap_text">แตะปุ่มตามชื่อ (tap_text)</option>
+          <option value="home">กลับหน้าหลัก (home)</option>
+          <option value="back">ย้อนกลับ (back)</option>
+          <option value="swipe">ปัด (swipe)</option>
+        </select>
+        <div class="row">
+          <input id="cmdX" type="number" placeholder="x">
+          <input id="cmdY" type="number" placeholder="y">
+        </div>
+        <input id="cmdText" type="text" placeholder="ข้อความ / ชื่อแพ็กเกจ / ชื่อปุ่ม (แล้วแต่คำสั่ง)">
+        <button class="btn" type="submit" style="width:100%">ส่งคำสั่งไปแท็บเล็ต</button>
+      </form>
+    </div>
+    <div class="card">
+      <h2>คำสั่งล่าสุด</h2>
+      <div id="cmdLog">—</div>
+    </div>
+  </aside>
+</main>
+<script>
+(function () {
+  var PROJECT_ID = "muselink-2f8a4";
+  var API_KEY = "AIzaSyBBPXcziT8F8J5f65IKl_JEIBT_3dO9MAY";
+  var BASE = "https://firestore.googleapis.com/v1/projects/" + PROJECT_ID + "/databases/(default)/documents";
+  var POLL_MS = 2000;
+
+  var messagesEl = document.getElementById("messages");
+  var statusEl = document.getElementById("statusLine");
+  var dotEl = document.getElementById("liveDot");
+  var msgCountEl = document.getElementById("msgCount");
+  var screenUiEl = document.getElementById("screenUi");
+  var screenPkgEl = document.getElementById("screenPkg");
+  var cmdLogEl = document.getElementById("cmdLog");
+  var seenMsgIds = {};
+  var lastMsgTime = 0;
+
+  function sv(field) { return field && field.stringValue !== undefined ? field.stringValue : ""; }
+  function iv(field) { return field && field.integerValue !== undefined ? field.integerValue : ""; }
+
+  function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+  function addMsg(id, from, text, createTime) {
+    if (seenMsgIds[id]) return;
+    seenMsgIds[id] = true;
+    var div = document.createElement("div");
+    div.className = "msg " + (from === "judy" ? "judy" : from === "slate" ? "slate" : "sys");
+    var who = from === "judy" ? "Judy" : from === "slate" ? "Slate" : "ระบบ";
+    div.innerHTML = '<span class="who">' + esc(who) + " · " + esc(createTime || "") + "</span>" + esc(text);
+    messagesEl.appendChild(div);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    msgCountEl.textContent = Object.keys(seenMsgIds).length + " ข้อความ";
+  }
+
+  function loadMessages() {
+    return fetch(BASE + "/messages?pageSize=50&key=" + API_KEY)
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var docs = data.documents || [];
+        docs.sort(function (a, b) { return (a.createTime || "").localeCompare(b.createTime || ""); });
+        docs.forEach(function (doc) {
+          var id = doc.name.split("/").pop();
+          var f = doc.fields || {};
+          addMsg(id, sv(f.from), sv(f.text), doc.createTime ? doc.createTime.slice(11, 19) : "");
+        });
+        setLive(true, "เชื่อมต่อแล้ว — อัปเดตทุก " + (POLL_MS / 1000) + " วินาที");
+      })
+      .catch(function (e) { setLive(false, "เชื่อมต่อไม่ได้: " + e.message); });
+  }
+
+  function loadScreen() {
+    return fetch(BASE + "/state/screen?key=" + API_KEY)
+      .then(function (r) { if (!r.ok) throw new Error("ยังไม่มี state/screen (ต้องใช้บริดจ์ v0.9.0+)"); return r.json(); })
+      .then(function (doc) {
+        var f = doc.fields || {};
+        screenPkgEl.textContent = "แอปข้างหน้า: " + (sv(f.package) || "—") + " · อัปเดต: " + (iv(f.updatedAt) ? new Date(Number(iv(f.updatedAt))).toLocaleTimeString("th-TH") : "—");
+        screenUiEl.textContent = sv(f.ui) || "(หน้าจอว่าง)";
+      })
+      .catch(function (e) { screenUiEl.textContent = e.message; });
+  }
+
+  function loadCommands() {
+    return fetch(BASE + "/commands?pageSize=10&key=" + API_KEY)
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var docs = data.documents || [];
+        docs.sort(function (a, b) { return (b.createTime || "").localeCompare(a.createTime || ""); });
+        if (!docs.length) { cmdLogEl.textContent = "—"; return; }
+        cmdLogEl.innerHTML = "";
+        docs.slice(0, 8).forEach(function (doc) {
+          var f = doc.fields || {};
+          var div = document.createElement("div");
+          div.className = "cmdItem";
+          div.innerHTML = '<span class="st">' + esc(sv(f.status)) + '</span> · ' + esc(sv(f.from)) + ' · ' + esc(sv(f.action)) +
+            (sv(f.text) ? " · " + esc(sv(f.text)) : "") +
+            (iv(f.x) !== "" ? " (" + esc(iv(f.x)) + "," + esc(iv(f.y)) + ")" : "");
+          cmdLogEl.appendChild(div);
+        });
+      })
+      .catch(function () { /* เงียบไว้ */ });
+  }
+
+  function setLive(ok, text) {
+    dotEl.className = "dot" + (ok ? "" : " off");
+    statusEl.textContent = text;
+  }
+
+  function sendMessage() {
+    var input = document.getElementById("msgInput");
+    var who = document.getElementById("who").value;
+    var text = input.value.trim();
+    if (!text) return;
+    var btn = document.getElementById("sendBtn");
+    btn.disabled = true;
+    var body = { fields: {
+      from: { stringValue: who },
+      text: { stringValue: text },
+      createdAt: { integerValue: String(Date.now()) }
+    } };
+    fetch(BASE + "/messages?key=" + API_KEY, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (r) { return r.json(); })
+      .then(function () { input.value = ""; loadMessages(); })
+      .catch(function (e) { alert("ส่งไม่สำเร็จ: " + e.message); })
+      .finally(function () { btn.disabled = false; input.focus(); });
+  }
+
+  document.getElementById("sendBtn").addEventListener("click", sendMessage);
+  document.getElementById("msgInput").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") sendMessage();
+  });
+
+  document.getElementById("cmdForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var who = document.getElementById("who").value;
+    var action = document.getElementById("cmdAction").value;
+    var x = document.getElementById("cmdX").value;
+    var y = document.getElementById("cmdY").value;
+    var text = document.getElementById("cmdText").value.trim();
+    var fields = {
+      from: { stringValue: who },
+      action: { stringValue: action },
+      status: { stringValue: "pending" }
+    };
+    if (x !== "" && y !== "") { fields.x = { integerValue: String(parseInt(x, 10)) }; fields.y = { integerValue: String(parseInt(y, 10)) }; }
+    if (text) {
+      if (action === "launch") fields.package = { stringValue: text };
+      else fields.text = { stringValue: text };
+    }
+    fetch(BASE + "/commands?key=" + API_KEY, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: fields })
+    }).then(function (r) { return r.json(); })
+      .then(function () { loadCommands(); alert("ส่งคำสั่งแล้ว — แท็บเล็ตจะทำตามคิว"); })
+      .catch(function (err) { alert("ส่งคำสั่งไม่สำเร็จ: " + err.message); });
+  });
+
+  function tick() { loadMessages(); loadScreen(); loadCommands(); }
+  tick();
+  setInterval(tick, POLL_MS);
+})();
+</script>
+</body>
+</html>
